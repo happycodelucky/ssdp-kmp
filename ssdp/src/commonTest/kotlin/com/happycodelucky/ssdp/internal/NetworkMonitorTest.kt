@@ -103,6 +103,17 @@ class NetworkMonitorTest {
 
             coroutineContext.cancelChildren()
         }
+
+    @Test
+    fun formatIpv4SubnetMasksValidPrefixesAndRejectsInvalidOnes() {
+        assertEquals("192.168.4.0/24", formatIpv4Subnet(byteArrayOf(192.toByte(), 168.toByte(), 4, 29), 24))
+        assertEquals("10.0.0.0/8", formatIpv4Subnet(byteArrayOf(10, 42, 7, 1), 8))
+        assertEquals("0.0.0.0/0", formatIpv4Subnet(byteArrayOf(192.toByte(), 168.toByte(), 1, 1), 0))
+        assertEquals("192.168.1.5/32", formatIpv4Subnet(byteArrayOf(192.toByte(), 168.toByte(), 1, 5), 32))
+        assertEquals(null, formatIpv4Subnet(byteArrayOf(192.toByte(), 168.toByte(), 1, 5), -1))
+        assertEquals(null, formatIpv4Subnet(byteArrayOf(192.toByte(), 168.toByte(), 1, 5), 33))
+        assertEquals(null, formatIpv4Subnet(byteArrayOf(1, 2, 3), 24))
+    }
 }
 
 private fun kotlin.coroutines.CoroutineContext.cancelChildren() {

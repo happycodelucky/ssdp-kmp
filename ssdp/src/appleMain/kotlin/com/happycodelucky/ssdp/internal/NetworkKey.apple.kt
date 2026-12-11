@@ -43,8 +43,9 @@ internal actual fun localSubnetKey(): String? =
                 val ifa = node.pointed
                 val addr = ifa.ifa_addr
                 val netmask = ifa.ifa_netmask
+                val isIpv4 = addr != null && netmask != null && addr.pointed.sa_family.toInt() == AF_INET
 
-                if (addr != null && netmask != null && addr.pointed.sa_family.toInt() == AF_INET) {
+                if (isIpv4 && isMulticastLanFlags(ifa.ifa_flags)) {
                     val addrIn =
                         addr
                             .reinterpret<sockaddr_in>()
@@ -53,7 +54,7 @@ internal actual fun localSubnetKey(): String? =
                         netmask
                             .reinterpret<sockaddr_in>()
                             .pointed.sin_addr.s_addr
-                    // Skip loopback (127.0.0.0/8): low byte (octet[0]) == 127.
+                    // Skip loopback (127.0.0.0/8) as a belt-and-suspenders guard.
                     if ((addrIn and 0xFFu) != 127u) {
                         val network = addrIn and maskIn
                         return "${networkOrderToDotted(network)}/${prefixLength(maskIn)}"
@@ -75,6 +76,10 @@ internal fun networkOrderToDotted(networkOrder: UInt): String {
     val b3 = (networkOrder shr 24) and 0xFFu
     return "$b0.$b1.$b2.$b3"
 }
+
+private fun isMulticastLanFlags(flags: UInt): Boolean =
+    (flags and (IFF_UP or IFF_MULTICAST)) == (IFF_UP or IFF_MULTICAST) &&
+        (flags and (IFF_LOOPBACK or IFF_POINTOPOINT)) == 0u
 
 /** Count set bits in a netmask to get the CIDR prefix length. */
 private fun prefixLength(maskNetworkOrder: UInt): Int {

@@ -69,7 +69,8 @@ internal class DescriptionService(
 ) {
     private val mutex = Mutex()
     private val entries = mutableMapOf<String, Entry>() // key = usn
-    private val inFlight = mutableMapOf<String, Deferred<Result<DeviceDescription>>>() // key = usn
+    private val inFlight = mutableMapOf<String, InFlight>() // key = usn
+    private var nextFetchToken = 0L
 
     // Lock-free snapshot of successfully-parsed descriptions (usn -> DeviceDescription),
     // mirrored from [entries] on every mutation while the [mutex] is held. Enables a
@@ -156,10 +157,18 @@ internal class DescriptionService(
                     }
                 }
 
-                // Join an in-flight fetch, or start one. `async` is non-suspending
-                // so starting it under the lock is safe.
-                inFlight.getOrPut(usn) {
-                    scope.async { fetchParseAndStore(usn, location, refresh) }
+                // Join an in-flight fetch for the same LOCATION, or start a new
+                // one (detaching an older LOCATION's fetch without cancelling its
+                // awaiters — B-006). `async` is non-suspending so starting it
+                // under the lock is safe.
+                val existingInFlight = inFlight[usn]
+                if (existingInFlight != null && existingInFlight.location == location) {
+                    existingInFlight.deferred
+                } else {
+                    val token = ++nextFetchToken
+                    val started = scope.async { fetchParseAndStore(usn, location, refresh, token) }
+                    inFlight[usn] = InFlight(token = token, location = location, deferred = started)
+                    started
                 }
             }
 
@@ -223,24 +232,31 @@ internal class DescriptionService(
         successSnapshot.value = successSnapshot.value + (usn to saved.description)
     }
 
-    private suspend fun fetchParseAndStore(usn: String, location: String, refresh: Boolean): Result<DeviceDescription> {
+    private suspend fun fetchParseAndStore(usn: String, location: String, refresh: Boolean, token: Long): Result<DeviceDescription> {
         val result = fetchAndParse(location)
         mutex.withLock {
-            // Only publish if this fetch is still the one of record (a concurrent
-            // evict()/reset may have cancelled+removed our slot).
-            if (inFlight.remove(usn) != null) {
+            // Only publish if THIS fetch (matched by monotonic token) is still
+            // the one of record — a concurrent evict()/switchNetwork() or a
+            // newer LOCATION fetch may have detached our slot and installed a
+            // newer fetch under the same USN.
+            if (inFlight[usn]?.token == token) {
+                inFlight.remove(usn)
                 result.fold(
                     onSuccess = { description ->
                         entries[usn] = Entry.Success(location, description)
                         successSnapshot.value = successSnapshot.value + (usn to description)
                     },
                     onFailure = { error ->
-                        // A failed *refresh* must not clobber a still-valid cached
-                        // Success (a transient blip shouldn't evict good data); leave
-                        // the existing entry untouched. A failed *initial* fetch (no
-                        // prior Success) records a negative-cache entry as before.
-                        val keepPriorSuccess = refresh && entries[usn] is Entry.Success
+                        // A failed *refresh* for the SAME LOCATION must not
+                        // clobber a still-valid cached Success (a transient blip
+                        // shouldn't evict good data). If the device moved to a
+                        // new LOCATION, drop the stale Success instead.
+                        val existing = entries[usn]
+                        val keepPriorSuccess = refresh && existing is Entry.Success && existing.sourceUrl == location
                         if (!keepPriorSuccess && error is DescriptionException) {
+                            if (existing is Entry.Success && existing.sourceUrl != location) {
+                                successSnapshot.value = successSnapshot.value - usn
+                            }
                             entries[usn] = Entry.Failure(location, error, clock.now() + negativeTtl)
                         }
                     },
@@ -344,6 +360,8 @@ internal class DescriptionService(
 
     /** One network's parked successful descriptions (usn -> entry). */
     private class ParkedNetwork(val entries: Map<String, Entry.Success>, val parkedAt: Instant)
+
+    private class InFlight(val token: Long, val location: String, val deferred: Deferred<Result<DeviceDescription>>)
 
     private sealed interface Entry {
         val sourceUrl: String

@@ -103,6 +103,16 @@ internal class SearchSessions(
         synchronized(searchLock) { activeSessions.toList().forEach(::endLocked) }
     }
 
+    /** Send one immediate M-SEARCH for every currently-searched target (e.g. after a network switch). */
+    fun sendImmediate() {
+        val toStart =
+            synchronized(searchLock) {
+                if (closed) return
+                activeTargets.keys.map { target -> scope.launch(start = CoroutineStart.LAZY) { sendMSearch(target) } }
+            }
+        toStart.forEach { it.start() }
+    }
+
     /** End every active session and make every later [open] return an inactive session (client `close()`). */
     fun close() {
         synchronized(searchLock) {
