@@ -67,9 +67,36 @@ public class DiscoveredDevice(
     public val address: String?
         get() = location?.let { UpnpUrl.host(it) }
 
-    override fun equals(other: Any?): Boolean = other is DiscoveredDevice && other.usn == usn
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is DiscoveredDevice) return false
+        return usn == other.usn &&
+            target == other.target &&
+            location == other.location &&
+            server == other.server &&
+            cacheControl == other.cacheControl &&
+            bootId == other.bootId &&
+            configId == other.configId &&
+            firstSeen == other.firstSeen &&
+            lastSeen == other.lastSeen &&
+            expiresAt == other.expiresAt &&
+            otherHeaders == other.otherHeaders
+    }
 
-    override fun hashCode(): Int = usn.hashCode()
+    override fun hashCode(): Int {
+        var result = usn.hashCode()
+        result = 31 * result + target.hashCode()
+        result = 31 * result + (location?.hashCode() ?: 0)
+        result = 31 * result + (server?.hashCode() ?: 0)
+        result = 31 * result + (cacheControl?.hashCode() ?: 0)
+        result = 31 * result + (bootId ?: 0)
+        result = 31 * result + (configId ?: 0)
+        result = 31 * result + firstSeen.hashCode()
+        result = 31 * result + lastSeen.hashCode()
+        result = 31 * result + (expiresAt?.hashCode() ?: 0)
+        result = 31 * result + otherHeaders.hashCode()
+        return result
+    }
 
     override fun toString(): String = "DiscoveredDevice(usn=$usn, target=${target.rawValue}, location=$location)"
 }

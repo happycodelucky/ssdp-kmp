@@ -205,6 +205,7 @@ public class FakeSsdpClient : SsdpClient {
     @ObjCName("emitRemoved")
     public suspend fun emitRemoved(device: DiscoveredDevice, reason: DeviceChange.Removed.Reason) {
         _devices.value = _devices.value - device.usn
+        cachedDescriptions.remove(device.usn)
         val change = DeviceChange.Removed(device, reason)
         _changes.emit(change)
         notifyListeners(change)
@@ -255,6 +256,7 @@ public class FakeSsdpClient : SsdpClient {
         _clearDevicesCallCount.incrementAndGet()
         val evicted = _devices.value.values.toList()
         _devices.value = emptyMap()
+        cachedDescriptions.clear()
         evicted.forEach { device ->
             val change = DeviceChange.Removed(device, DeviceChange.Removed.Reason.Cleared)
             _changes.emit(change)
@@ -274,10 +276,12 @@ public class FakeSsdpClient : SsdpClient {
     /** Mirror [change] to registered listeners, matching the real client's fan-out. */
     private fun notifyListeners(change: DeviceChange) {
         listeners.toList().forEach { listener ->
-            when (change) {
-                is DeviceChange.Found -> listener.onFound(change.device)
-                is DeviceChange.Updated -> listener.onUpdated(change.device)
-                is DeviceChange.Removed -> listener.onRemoved(change.device, change.reason)
+            runCatching {
+                when (change) {
+                    is DeviceChange.Found -> listener.onFound(change.device)
+                    is DeviceChange.Updated -> listener.onUpdated(change.device)
+                    is DeviceChange.Removed -> listener.onRemoved(change.device, change.reason)
+                }
             }
         }
     }

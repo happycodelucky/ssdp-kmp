@@ -327,4 +327,75 @@ class FakeSsdpClientTest {
                 assertTrue(fake.descriptionRequests.isEmpty())
             }
         }
+
+    @Test
+    fun emitUpdatedUpdatesDevicesStateFlow() =
+        runTest {
+            withFakeSsdpClient { fake ->
+                val initial = device("usn-1")
+                val moved =
+                    DiscoveredDevice(
+                        usn = "usn-1",
+                        target = SearchTarget.RootDevice,
+                        location = "http://192.168.1.99/desc.xml",
+                        server = "Test/2.0",
+                        cacheControl = null,
+                        bootId = 2,
+                        configId = null,
+                        firstSeen = Instant.fromEpochMilliseconds(0),
+                        lastSeen = Instant.fromEpochMilliseconds(1000),
+                        expiresAt = null,
+                        otherHeaders = com.happycodelucky.ssdp.SsdpHeaders.EMPTY,
+                    )
+                fake.devices.test {
+                    assertEquals(emptyMap(), awaitItem())
+                    fake.emitFound(initial)
+                    assertEquals("http://192.168.1.5/desc.xml", awaitItem()["usn-1"]?.location)
+                    fake.emitUpdated(moved)
+                    assertEquals("http://192.168.1.99/desc.xml", awaitItem()["usn-1"]?.location)
+                    cancelAndIgnoreRemainingEvents()
+                }
+            }
+        }
+
+    @Test
+    fun emitRemovedAndClearDevicesEvictCachedDescriptions() =
+        runTest {
+            withFakeSsdpClient { fake ->
+                val desc =
+                    DeviceDescription(
+                        specVersion = SpecVersion(1, 0),
+                        urlBase = null,
+                        device =
+                            Device(
+                                deviceType = "urn:schemas-upnp-org:device:Basic:1",
+                                friendlyName = "Cached",
+                                manufacturer = null,
+                                manufacturerUrl = null,
+                                modelName = null,
+                                modelNumber = null,
+                                modelDescription = null,
+                                modelUrl = null,
+                                serialNumber = null,
+                                udn = "uuid:1",
+                                upc = null,
+                                presentationUrl = null,
+                            ),
+                        sourceUrl = "http://host/desc.xml",
+                    )
+                val d1 = device("u1")
+                val d2 = device("u2")
+                fake.emitFound(d1)
+                fake.emitFound(d2)
+                fake.stubCachedDescription("u1", desc)
+                fake.stubCachedDescription("u2", desc)
+
+                fake.emitRemoved(d1, DeviceChange.Removed.Reason.Byebye)
+                assertEquals(null, fake.cachedDescription("u1"))
+                assertEquals(desc, fake.cachedDescription("u2"))
+
+                fake.clearDevices()
+                assertEquals(null, fake.cachedDescription("u2"))
+            }
+        }
 }
