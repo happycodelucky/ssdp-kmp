@@ -48,26 +48,34 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import platform.posix.AF_INET
+import platform.posix.EBADF
+import platform.posix.EINTR
+import platform.posix.ENOTSOCK
 import platform.posix.IPPROTO_IP
 import platform.posix.IP_ADD_MEMBERSHIP
 import platform.posix.IP_MULTICAST_IF
+import platform.posix.SHUT_RDWR
 import platform.posix.SOCK_DGRAM
 import platform.posix.SOL_SOCKET
 import platform.posix.SO_REUSEADDR
 import platform.posix.SO_REUSEPORT
 import platform.posix.bind
 import platform.posix.close
+import platform.posix.errno
 import platform.posix.getsockname
 import platform.posix.in_addr
 import platform.posix.ip_mreq
 import platform.posix.recvfrom
 import platform.posix.sendto
 import platform.posix.setsockopt
+import platform.posix.shutdown
 import platform.posix.sockaddr
 import platform.posix.sockaddr_in
 import platform.posix.socket
@@ -76,6 +84,7 @@ import platform.posix.socklen_tVar
 private const val SSDP_GROUP = "239.255.255.250"
 private const val SSDP_PORT = 1900
 private const val MAX_DATAGRAM = 65_507
+private const val RECEIVE_ERROR_BACKOFF_MS = 50L
 
 /**
  * Port 1900 in network byte order (big-endian) for `sin_port`. Computed in
@@ -163,10 +172,11 @@ internal class AppleUdpSocket(private val fd: Int, private val sendInterfaces: L
             val buffer = ByteArray(MAX_DATAGRAM)
             val pinned = buffer.pin()
             try {
-                while (true) {
-                    memScoped {
-                        val srcAddr = alloc<sockaddr_in>()
-                        val srcLen = alloc<socklen_tVar>().apply { value = sizeOf<sockaddr_in>().convert() }
+                memScoped {
+                    val srcAddr = alloc<sockaddr_in>()
+                    val srcLen = alloc<socklen_tVar>()
+                    while (!closed.value) {
+                        srcLen.value = sizeOf<sockaddr_in>().convert()
                         val received =
                             recvfrom(
                                 fd,
@@ -176,17 +186,27 @@ internal class AppleUdpSocket(private val fd: Int, private val sendInterfaces: L
                                 srcAddr.ptr.reinterpret<sockaddr>(),
                                 srcLen.ptr,
                             )
-                        if (received <= 0) {
-                            // Socket closed or error → exit the loop.
-                            throw LoopExit
+                        when {
+                            received > 0 -> {
+                                val text = buffer.decodeToString(0, received.convert(), throwOnInvalidSequence = false)
+                                val portBe = srcAddr.sin_port.toInt()
+                                val port = ((portBe and 0xFF) shl 8) or ((portBe shr 8) and 0xFF)
+                                val source = "${networkOrderToDotted(srcAddr.sin_addr.s_addr)}:$port"
+                                _incoming.tryEmit(Datagram(text = text, source = source))
+                            }
+
+                            received == 0L -> {
+                                // Empty UDP datagram — ignore unless shutting down.
+                                if (closed.value) throw LoopExit
+                            }
+
+                            else -> {
+                                val err = errno
+                                if (closed.value || err == EBADF || err == ENOTSOCK) throw LoopExit
+                                // Retry immediately on signal interruption; otherwise back off to avoid busy-spin.
+                                if (err != EINTR) delay(RECEIVE_ERROR_BACKOFF_MS)
+                            }
                         }
-                        val text = buffer.decodeToString(0, received.convert(), throwOnInvalidSequence = false)
-                        // Source endpoint string is best-effort diagnostics only
-                        // (the registry keys on USN, never on packet source), so
-                        // we avoid fragile inet_ntoa/ntohs cinterop and report the
-                        // raw network-order address bits. Good enough for logging.
-                        val source = "ipv4:${srcAddr.sin_addr.s_addr}"
-                        _incoming.tryEmit(Datagram(text = text, source = source))
                     }
                 }
             } catch (_: LoopExit) {
@@ -197,15 +217,18 @@ internal class AppleUdpSocket(private val fd: Int, private val sendInterfaces: L
         }
 
     override suspend fun send(bytes: ByteArray) {
-        synchronized(sendLock) {
-            onEachInterface(
-                sendInterfaces,
-                action = { networkInterface ->
-                    if (networkInterface != null) selectOutgoingInterface(networkInterface)
-                    sendToGroup(bytes)
-                },
-                wrap = { details, cause -> SsdpError.TransportFailed(details = details, cause = cause) },
-            )
+        withContext(Dispatchers.IO) {
+            synchronized(sendLock) {
+                if (closed.value) throw SsdpError.TransportFailed(details = "socket is closed")
+                onEachInterface(
+                    sendInterfaces,
+                    action = { networkInterface ->
+                        if (networkInterface != null) selectOutgoingInterface(networkInterface)
+                        sendToGroup(bytes)
+                    },
+                    wrap = { details, cause -> SsdpError.TransportFailed(details = details, cause = cause) },
+                )
+            }
         }
     }
 
@@ -251,10 +274,14 @@ internal class AppleUdpSocket(private val fd: Int, private val sendInterfaces: L
         // reused the number in between.
         if (!closed.compareAndSet(expect = false, update = true)) return
         // The cancel is bookkeeping only: recvfrom ignores coroutine cancellation.
-        // Closing the fd is what unblocks it (it returns -1 and the loop exits).
+        // Calling shutdown + close under sendLock prevents concurrent sendto()
+        // calls from hitting a reused fd and reliably unblocks recvfrom on Darwin.
         receiveJob.cancel()
         workerScope.cancel()
-        close(fd)
+        synchronized(sendLock) {
+            shutdown(fd, SHUT_RDWR)
+            close(fd)
+        }
     }
 
     private object LoopExit : RuntimeException()

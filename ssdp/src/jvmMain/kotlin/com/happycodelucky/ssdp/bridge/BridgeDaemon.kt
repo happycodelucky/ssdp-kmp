@@ -36,14 +36,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.supervisorScope
+import kotlin.coroutines.cancellation.CancellationException
 
 /** Default TCP port the bridge daemon listens on (1900 is SSDP itself). */
 public const val DEFAULT_BRIDGE_PORT: Int = 1901
 
+/** Host loopback address: Android emulator's `10.0.2.2` reaches host `127.0.0.1` without exposing a LAN relay. */
+private const val BRIDGE_BIND_HOST = "127.0.0.1"
+
 /**
  * Start the bridge daemon and block forever, accepting emulator clients on
- * [port]. One coroutine per client; each gets its own real multicast socket so a
- * disconnect tears down only that client's socket.
+ * [port] (bound to `127.0.0.1`). One supervised coroutine per client; each gets
+ * its own real multicast socket so a disconnect or open failure tears down only
+ * that client.
  *
  * @param port TCP port to listen on (default [DEFAULT_BRIDGE_PORT]).
  * @param bindInterface optional host interface hint for the real multicast
@@ -52,32 +58,52 @@ public const val DEFAULT_BRIDGE_PORT: Int = 1901
 public fun runSsdpBridgeDaemon(port: Int = DEFAULT_BRIDGE_PORT, bindInterface: String? = null): Unit =
     runBlocking {
         val selector = SelectorManager(Dispatchers.IO)
-        val server = aSocket(selector).tcp().bind(hostname = "0.0.0.0", port = port)
-        println("ssdp-bridge: listening on 0.0.0.0:$port (multicast iface: ${bindInterface ?: "default"})")
+        val server = aSocket(selector).tcp().bind(hostname = BRIDGE_BIND_HOST, port = port)
+        println("ssdp-bridge: listening on $BRIDGE_BIND_HOST:$port (multicast iface: ${bindInterface ?: "default"})")
         try {
-            while (true) {
-                val client = server.accept()
-                val remote = client.remoteAddress
-                println("ssdp-bridge: client connected — $remote")
-                launch {
-                    val transport = openMulticastSocket(bindInterface)
-                    val conn = client.asDuplexConnection()
-                    try {
-                        runBridgePipe(conn, transport)
-                    } catch (_: Throwable) {
-                        // Client dropped or transport error — clean up this client.
-                    } finally {
-                        transport.close()
-                        client.close()
-                        println("ssdp-bridge: client disconnected — $remote")
+            supervisorScope {
+                while (true) {
+                    val client = server.accept()
+                    val remote = client.remoteAddress
+                    println("ssdp-bridge: client connected — $remote")
+                    launch {
+                        try {
+                            handleBridgeClient(
+                                conn = client.asDuplexConnection(),
+                                openTransport = { openMulticastSocket(bindInterface) },
+                            )
+                        } finally {
+                            runCatching { client.close() }
+                            println("ssdp-bridge: client disconnected — $remote")
+                        }
                     }
                 }
             }
         } finally {
-            server.close()
-            selector.close()
+            runCatching { server.close() }
+            runCatching { selector.close() }
         }
     }
+
+/**
+ * Open a transport for one accepted bridge client and relay both ways, always
+ * closing [transport] and [conn] without letting a single client's non-cancel
+ * error propagate and tear down sibling clients.
+ */
+internal suspend fun handleBridgeClient(conn: DuplexConnection, openTransport: () -> MulticastSocket) {
+    var transport: MulticastSocket? = null
+    try {
+        transport = openTransport()
+        runBridgePipe(conn, transport)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        // Client dropped or transport open/relay failed — clean up only this client.
+    } finally {
+        runCatching { transport?.close() }
+        runCatching { conn.close() }
+    }
+}
 
 /**
  * Relay one client connection both ways against [transport] until either side
