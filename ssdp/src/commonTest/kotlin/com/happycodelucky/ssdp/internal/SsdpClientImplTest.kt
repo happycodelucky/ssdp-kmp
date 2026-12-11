@@ -491,4 +491,109 @@ class SsdpClientImplTest {
             assertTrue(healthy.events[1].startsWith("removed:"))
             client.close()
         }
+
+    @Test
+    fun onNetworkChangedRebindsSocketClosesOldAndProbesActiveSearches() =
+        runTest {
+            val firstSocket = FakeMulticastSocket()
+            val secondSocket = FakeMulticastSocket()
+            val sockets = ArrayDeque(listOf(firstSocket, secondSocket))
+            val tags = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 8)
+            var subnet = "192.168.1.0/24"
+            val client =
+                SsdpClientImpl(
+                    socketFactory = { sockets.removeFirst() },
+                    parentScope = this,
+                    clock = TestClock(testScheduler),
+                    timeSource = TestTimeSource(testScheduler),
+                    networkTransportTags = tags,
+                    subnetProbe = { subnet },
+                    httpClient = descriptionMock(),
+                )
+            runCurrent()
+
+            // Seed initial network and start an active search.
+            tags.emit("Wifi")
+            runCurrent()
+            client.search(setOf(SearchTarget.All))
+            runCurrent()
+            assertEquals(1, firstSocket.sent.size)
+            assertEquals(0, secondSocket.sent.size)
+
+            firstSocket.deliver(Fixtures.NOTIFY_ALIVE_ROKU)
+            runCurrent()
+            assertEquals(1, client.devices.value.size)
+
+            // Switch LAN subnet: registry resets, old socket closes, new socket
+            // binds, and active search immediately probes the new socket.
+            subnet = "10.0.0.0/24"
+            tags.emit("Wifi")
+            runCurrent()
+
+            assertTrue(firstSocket.closed)
+            assertFalse(secondSocket.closed)
+            assertTrue(client.devices.value.isEmpty())
+            assertEquals(1, secondSocket.sent.size)
+
+            // New socket receives datagrams into the registry.
+            secondSocket.deliver(Fixtures.MSEARCH_RESPONSE_SONOS)
+            runCurrent()
+            assertEquals(1, client.devices.value.size)
+
+            client.close()
+            assertTrue(secondSocket.closed)
+        }
+
+    @Test
+    fun onNetworkChangedKeepsPreviousSocketWhenReopenFails() =
+        runTest {
+            val firstSocket = FakeMulticastSocket()
+            var calls = 0
+            val client =
+                SsdpClientImpl(
+                    socketFactory = {
+                        calls++
+                        if (calls == 1) {
+                            firstSocket
+                        } else {
+                            throw com.happycodelucky.ssdp.SsdpError
+                                .MulticastJoinFailed("offline")
+                        }
+                    },
+                    parentScope = this,
+                    clock = TestClock(testScheduler),
+                    timeSource = TestTimeSource(testScheduler),
+                    httpClient = descriptionMock(),
+                )
+            runCurrent()
+
+            client.onNetworkChanged(NetworkKey("Wifi", "192.168.1.0/24"), NetworkKey("None", null))
+            assertFalse(firstSocket.closed)
+
+            firstSocket.deliver(Fixtures.NOTIFY_ALIVE_ROKU)
+            runCurrent()
+            assertEquals(1, client.devices.value.size)
+            client.close()
+        }
+
+    @Test
+    fun socketFactoryFailureClosesOwnedHttpClient() =
+        runTest {
+            val httpClient = descriptionMock()
+            val error =
+                runCatching {
+                    SsdpClientImpl(
+                        socketFactory = {
+                            throw com.happycodelucky.ssdp.SsdpError
+                                .MulticastJoinFailed("boom")
+                        },
+                        parentScope = this,
+                        clock = TestClock(testScheduler),
+                        timeSource = TestTimeSource(testScheduler),
+                        httpClient = httpClient,
+                    )
+                }.exceptionOrNull()
+            assertTrue(error is com.happycodelucky.ssdp.SsdpError.MulticastJoinFailed)
+            assertFalse(httpClient.coroutineContext[kotlinx.coroutines.Job]?.isActive ?: true)
+        }
 }

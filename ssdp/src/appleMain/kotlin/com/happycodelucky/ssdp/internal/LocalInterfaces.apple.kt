@@ -30,10 +30,10 @@ import platform.darwin.ifaddrs
 import platform.posix.AF_INET
 import platform.posix.sockaddr_in
 
-private const val IFF_UP = 0x1u
-private const val IFF_LOOPBACK = 0x8u
-private const val IFF_POINTOPOINT = 0x10u
-private const val IFF_MULTICAST = 0x8000u
+internal const val IFF_UP = 0x1u
+internal const val IFF_LOOPBACK = 0x8u
+internal const val IFF_POINTOPOINT = 0x10u
+internal const val IFF_MULTICAST = 0x8000u
 
 /** Every local interface with an IPv4 address, in `getifaddrs` order; empty if the listing fails. */
 internal fun appleLocalInterfaces(): List<LocalInterface> =

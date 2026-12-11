@@ -26,6 +26,7 @@ import com.happycodelucky.ssdp.SearchTarget
 import com.happycodelucky.ssdp.SsdpHeaders
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,12 +56,21 @@ internal class DeviceRegistry(private val scope: CoroutineScope, private val clo
     private val devices = MutableStateFlow<Map<String, DiscoveredDevice>>(emptyMap())
 
     // replay = 0: changes are live deltas; late subscribers read the StateFlow
-    // snapshot for current state. extraBufferCapacity gives ingest headroom so
-    // emit() never suspends the collection loop on a slow subscriber.
-    private val _changes = MutableSharedFlow<DeviceChange>(replay = 0, extraBufferCapacity = 64)
+    // snapshot for current state. DROP_OLDEST + tryEmit inside the lock ensures
+    // a slow subscriber (or a large reset) never suspends ingest or reorders
+    // deltas relative to [deviceSet].
+    private val _changes =
+        MutableSharedFlow<DeviceChange>(
+            replay = 0,
+            extraBufferCapacity = CHANGE_BUFFER_CAPACITY,
+            onBufferOverflow = BufferOverflow.DROP_OLDEST,
+        )
 
-    /** Per-USN expiry timer jobs, so re-announcements can reschedule cleanly. */
-    private val expiryJobs = mutableMapOf<String, Job>()
+    /** Per-USN expiry timer jobs + monotonic generation, so re-announcements reschedule cleanly. */
+    private val expiryJobs = mutableMapOf<String, ExpiryTimer>()
+    private var nextGeneration = 0L
+
+    private class ExpiryTimer(val job: Job, val generation: Long)
 
     /** The always-current device set, keyed by USN. */
     val deviceSet: StateFlow<Map<String, DiscoveredDevice>> = devices.asStateFlow()
@@ -118,15 +128,14 @@ internal class DeviceRegistry(private val scope: CoroutineScope, private val clo
      *   a manual clear passes [DeviceChange.Removed.Reason.Cleared].
      */
     suspend fun reset(reason: DeviceChange.Removed.Reason = DeviceChange.Removed.Reason.NetworkChanged) {
-        mutex
-            .withLock {
-                val evicted = devices.value.values.toList()
-                cancelAllExpiryLocked()
-                devices.value = emptyMap()
-                evicted
-            }.forEach { device ->
-                _changes.emit(DeviceChange.Removed(device, reason))
+        mutex.withLock {
+            val evicted = devices.value.values.toList()
+            cancelAllExpiryLocked()
+            devices.value = emptyMap()
+            evicted.forEach { device ->
+                _changes.tryEmit(DeviceChange.Removed(device, reason))
             }
+        }
     }
 
     private suspend fun upsert(
@@ -140,37 +149,38 @@ internal class DeviceRegistry(private val scope: CoroutineScope, private val clo
         otherHeaders: SsdpHeaders,
     ) {
         val now = clock.now()
-        val change =
-            mutex.withLock {
-                val existing = devices.value[usn]
-                val firstSeen = existing?.firstSeen ?: now
-                val expiresAt = cacheControl?.let { now + it }
-                val updated =
-                    DiscoveredDevice(
-                        usn = usn,
-                        target = target,
-                        // Preserve a previously-known location if this message
-                        // omits one (e.g. an alive after a byebye-less gap).
-                        location = location ?: existing?.location,
-                        server = server ?: existing?.server,
-                        cacheControl = cacheControl ?: existing?.cacheControl,
-                        bootId = bootId ?: existing?.bootId,
-                        configId = configId ?: existing?.configId,
-                        firstSeen = firstSeen,
-                        lastSeen = now,
-                        expiresAt = expiresAt,
-                        otherHeaders = otherHeaders,
-                    )
-                devices.value = devices.value + (usn to updated)
-                rescheduleExpiryLocked(usn, expiresAt, now)
+        mutex.withLock {
+            val existing = devices.value[usn]
+            val firstSeen = existing?.firstSeen ?: now
+            val effectiveCacheControl = cacheControl ?: existing?.cacheControl
+            val expiresAt = effectiveCacheControl?.let { now + it }
+            val updated =
+                DiscoveredDevice(
+                    usn = usn,
+                    target = target,
+                    // Preserve a previously-known location if this message
+                    // omits one (e.g. an alive after a byebye-less gap).
+                    location = location ?: existing?.location,
+                    server = server ?: existing?.server,
+                    cacheControl = effectiveCacheControl,
+                    bootId = bootId ?: existing?.bootId,
+                    configId = configId ?: existing?.configId,
+                    firstSeen = firstSeen,
+                    lastSeen = now,
+                    expiresAt = expiresAt,
+                    otherHeaders = otherHeaders,
+                )
+            devices.value = devices.value + (usn to updated)
+            rescheduleExpiryLocked(usn, expiresAt, now)
 
+            val change =
                 when {
                     existing == null -> DeviceChange.Found(updated)
                     isMaterialChange(existing, updated) -> DeviceChange.Updated(updated)
                     else -> null // pure refresh (same boot/location); no event, but expiry was rescheduled.
                 }
-            }
-        if (change != null) _changes.emit(change)
+            if (change != null) _changes.tryEmit(change)
+        }
     }
 
     private fun isMaterialChange(old: DiscoveredDevice, new: DiscoveredDevice): Boolean =
@@ -180,45 +190,43 @@ internal class DeviceRegistry(private val scope: CoroutineScope, private val clo
             old.configId != new.configId
 
     private suspend fun remove(usn: String, reason: DeviceChange.Removed.Reason) {
-        val removed =
-            mutex.withLock {
-                val device = devices.value[usn] ?: return@withLock null
-                expiryJobs.remove(usn)?.cancel()
-                devices.value = devices.value - usn
-                device
-            }
-        if (removed != null) _changes.emit(DeviceChange.Removed(removed, reason))
+        mutex.withLock {
+            val device = devices.value[usn] ?: return@withLock
+            expiryJobs.remove(usn)?.job?.cancel()
+            devices.value = devices.value - usn
+            _changes.tryEmit(DeviceChange.Removed(device, reason))
+        }
     }
 
     /** Must be called while holding [mutex]. */
     private fun rescheduleExpiryLocked(usn: String, expiresAt: Instant?, now: Instant) {
-        expiryJobs.remove(usn)?.cancel()
+        expiryJobs.remove(usn)?.job?.cancel()
         if (expiresAt == null) return
         val ttl = expiresAt - now
-        expiryJobs[usn] =
+        val generation = ++nextGeneration
+        val job =
             scope.launch {
                 delay(ttl)
                 // Re-check under the lock: a re-announcement may have refreshed
-                // expiry (replacing this job) or a byebye may have removed it.
-                val expired =
-                    mutex.withLock {
-                        val device = devices.value[usn] ?: return@withLock null
-                        // Only expire if this is still the job-of-record and the
-                        // device hasn't been refreshed past its deadline.
-                        if (device.expiresAt != expiresAt) return@withLock null
-                        expiryJobs.remove(usn)
-                        devices.value = devices.value - usn
-                        device
-                    }
-                if (expired != null) {
-                    _changes.emit(DeviceChange.Removed(expired, DeviceChange.Removed.Reason.Expired))
+                // expiry (replacing this timer) or a byebye/reset may have removed it.
+                mutex.withLock {
+                    if (expiryJobs[usn]?.generation != generation) return@withLock
+                    expiryJobs.remove(usn)
+                    val device = devices.value[usn] ?: return@withLock
+                    devices.value = devices.value - usn
+                    _changes.tryEmit(DeviceChange.Removed(device, DeviceChange.Removed.Reason.Expired))
                 }
             }
+        expiryJobs[usn] = ExpiryTimer(job = job, generation = generation)
     }
 
     /** Must be called while holding [mutex]. */
     private fun cancelAllExpiryLocked() {
-        expiryJobs.values.forEach { it.cancel() }
+        expiryJobs.values.forEach { it.job.cancel() }
         expiryJobs.clear()
+    }
+
+    private companion object {
+        const val CHANGE_BUFFER_CAPACITY = 256
     }
 }
