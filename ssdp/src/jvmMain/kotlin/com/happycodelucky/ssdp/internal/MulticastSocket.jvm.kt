@@ -14,24 +14,27 @@
 package com.happycodelucky.ssdp.internal
 
 import com.happycodelucky.ssdp.SsdpError
+import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.withContext
 import java.net.DatagramPacket
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import java.net.MulticastSocket as JdkMulticastSocket
 
 private const val SSDP_GROUP = "239.255.255.250"
 private const val SSDP_PORT = 1900
 private const val MAX_DATAGRAM = 65_507
+private const val RECEIVE_ERROR_BACKOFF_MS = 50L
 
 /** Lets the OS pick a free port: the M-SEARCH socket's replies come back to it alone. */
 private const val EPHEMERAL_PORT = 0
@@ -67,7 +70,7 @@ internal class JvmUdpSocket(
         )
     override val incoming: Flow<Datagram> = _incoming.asSharedFlow()
 
-    private val running = AtomicBoolean(true)
+    private val running = atomic(true)
 
     /** The local UDP port the socket is bound to; tests address unicast replies to it. */
     internal val localPort: Int get() = socket.localPort
@@ -76,7 +79,7 @@ internal class JvmUdpSocket(
     internal val receiveThread: Thread =
         thread(name = threadName, isDaemon = true) {
             val buffer = ByteArray(MAX_DATAGRAM)
-            while (running.get()) {
+            while (running.value) {
                 try {
                     val packet = DatagramPacket(buffer, buffer.size)
                     socket.receive(packet)
@@ -86,29 +89,33 @@ internal class JvmUdpSocket(
                 } catch (_: Exception) {
                     // socket.receive ignores thread interrupts and coroutine
                     // cancellation; it only throws once close() closes the socket,
-                    // which is how teardown exits the loop. Transient errors also
-                    // land here; the loop continues while running.
-                    if (!running.get()) break
+                    // which is how teardown exits the loop. On transient errors
+                    // back off briefly so a broken socket never busy-spins CPU.
+                    if (!running.value || socket.isClosed) break
+                    runCatching { Thread.sleep(RECEIVE_ERROR_BACKOFF_MS) }
                 }
             }
         }
 
     override suspend fun send(bytes: ByteArray) {
-        val packet = DatagramPacket(bytes, bytes.size, group, SSDP_PORT)
-        synchronized(sendLock) {
-            onEachInterface(
-                sendInterfaces,
-                action = { networkInterface ->
-                    if (networkInterface != null) socket.networkInterface = networkInterface
-                    socket.send(packet)
-                },
-                wrap = { details, cause -> SsdpError.TransportFailed(details = details, cause = cause) },
-            )
+        withContext(Dispatchers.IO) {
+            val packet = DatagramPacket(bytes, bytes.size, group, SSDP_PORT)
+            synchronized(sendLock) {
+                if (!running.value) throw SsdpError.TransportFailed(details = "socket is closed")
+                onEachInterface(
+                    sendInterfaces,
+                    action = { networkInterface ->
+                        if (networkInterface != null) socket.networkInterface = networkInterface
+                        socket.send(packet)
+                    },
+                    wrap = { details, cause -> SsdpError.TransportFailed(details = details, cause = cause) },
+                )
+            }
         }
     }
 
     override fun close() {
-        if (!running.compareAndSet(true, false)) return
+        if (!running.compareAndSet(expect = true, update = false)) return
         runCatching { onClose() }
         // Closing the socket is what unblocks the receive thread.
         runCatching { socket.close() }
@@ -127,7 +134,10 @@ internal fun openJvmNotifySocket(interfaces: List<NetworkInterface>): JvmUdpSock
     val groupAddress = InetSocketAddress(InetAddress.getByName(SSDP_GROUP), SSDP_PORT)
     val socket =
         try {
-            JdkMulticastSocket(SSDP_PORT).apply { reuseAddress = true }
+            JdkMulticastSocket(null).apply {
+                reuseAddress = true
+                bind(InetSocketAddress(SSDP_PORT))
+            }
         } catch (e: Exception) {
             throw SsdpError.MulticastJoinFailed(details = e.message ?: e.toString(), cause = e)
         }

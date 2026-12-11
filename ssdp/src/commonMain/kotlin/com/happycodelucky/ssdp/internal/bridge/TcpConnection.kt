@@ -28,7 +28,7 @@ import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.readByteArray
 import io.ktor.utils.io.writeByteArray
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 
 /**
  * A full-duplex byte stream to the bridge daemon. Reads and writes are
@@ -71,27 +71,32 @@ internal fun interface Connect {
  */
 internal val ktorTcpConnect: Connect =
     Connect { host, port ->
-        val selector = SelectorManager(Dispatchers.Default)
-        val socket =
-            try {
-                aSocket(selector).tcp().connect(host, port)
-            } catch (e: Throwable) {
-                selector.close()
-                throw e
-            }
-        val read: ByteReadChannel = socket.openReadChannel()
-        val write: ByteWriteChannel = socket.openWriteChannel(autoFlush = true)
-        object : DuplexConnection {
-            override suspend fun readFully(count: Int): ByteArray = read.readByteArray(count)
+        val selector = SelectorManager(ioDispatcher)
+        var socket: io.ktor.network.sockets.Socket? = null
+        try {
+            val connected = aSocket(selector).tcp().connect(host, port)
+            socket = connected
+            val read: ByteReadChannel = connected.openReadChannel()
+            val write: ByteWriteChannel = connected.openWriteChannel(autoFlush = true)
+            object : DuplexConnection {
+                override suspend fun readFully(count: Int): ByteArray = read.readByteArray(count)
 
-            override suspend fun write(bytes: ByteArray) {
-                write.writeByteArray(bytes)
-                write.flush()
-            }
+                override suspend fun write(bytes: ByteArray) {
+                    write.writeByteArray(bytes)
+                    write.flush()
+                }
 
-            override fun close() {
-                socket.close()
-                selector.close()
+                override fun close() {
+                    runCatching { connected.close() }
+                    runCatching { selector.close() }
+                }
             }
+        } catch (e: Throwable) {
+            runCatching { socket?.close() }
+            runCatching { selector.close() }
+            throw e
         }
     }
+
+/** Platform IO dispatcher so ktor's NIO selector never parks `Dispatchers.Default` threads. */
+internal expect val ioDispatcher: CoroutineDispatcher
