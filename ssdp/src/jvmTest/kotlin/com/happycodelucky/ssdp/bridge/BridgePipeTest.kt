@@ -68,4 +68,29 @@ class BridgePipeTest {
 
             pipe.cancel()
         }
+
+    @Test
+    fun failingTransportOpenClosesClientWithoutCrashingSupervisor() =
+        runTest {
+            val failingClient = FakeDuplexConnection()
+            val healthyClient = FakeDuplexConnection()
+            val healthyTransport = FakeMulticastSocket()
+
+            // One client's transport fails to open while a sibling runs under the same scope.
+            val healthyJob = backgroundScope.launch { handleBridgeClient(healthyClient) { healthyTransport } }
+            handleBridgeClient(failingClient) {
+                throw com.happycodelucky.ssdp.SsdpError
+                    .MulticastJoinFailed("no multicast interface")
+            }
+
+            assertTrue(failingClient.closed)
+            assertTrue(healthyJob.isActive)
+
+            val mSearch = "M-SEARCH * HTTP/1.1\r\nST: ssdp:all\r\n\r\n".encodeToByteArray()
+            healthyClient.feed(BridgeFrameCodec.encodeOut(mSearch))
+            runCurrent()
+            assertEquals(1, healthyTransport.sent.size)
+
+            healthyJob.cancel()
+        }
 }

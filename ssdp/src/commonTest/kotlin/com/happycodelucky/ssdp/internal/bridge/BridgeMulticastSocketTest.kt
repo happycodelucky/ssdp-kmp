@@ -210,6 +210,48 @@ class BridgeMulticastSocketTest {
             }
         }
 
+    @Test
+    fun immediateDisconnectWithoutAnyFrameStillBacksOffExponentially() =
+        runTest {
+            val connector = FakeConnector()
+            val socket =
+                BridgeMulticastSocket(
+                    host = "10.0.2.2",
+                    port = 1901,
+                    connect = connector.connect,
+                    parentScope = backgroundScope,
+                )
+            runCurrent()
+            assertEquals(1, connector.connectCount)
+
+            // First connection drops immediately with zero frames read → 200ms backoff.
+            connector.connections.last().close()
+            advanceTimeBy(200.milliseconds)
+            runCurrent()
+            assertEquals(2, connector.connectCount)
+
+            // Second connection also drops immediately with zero frames → backoff must
+            // double to 400ms instead of resetting to 200ms on TCP connect alone.
+            connector.connections.last().close()
+            advanceTimeBy(250.milliseconds)
+            runCurrent()
+            assertEquals(2, connector.connectCount)
+
+            advanceTimeBy(200.milliseconds)
+            runCurrent()
+            assertEquals(3, connector.connectCount)
+
+            // Once a valid frame is read, backoff resets back to 200ms.
+            connector.connections.last().feed(BridgeFrameCodec.encodeIn("10.0.0.9:1900", "NOTIFY * HTTP/1.1\r\n\r\n"))
+            runCurrent()
+            connector.connections.last().close()
+            advanceTimeBy(200.milliseconds)
+            runCurrent()
+            assertEquals(4, connector.connectCount)
+
+            socket.close()
+        }
+
     /** Captures log lines emitted to Kermit's global logger during a test. */
     private class CapturingLogWriter : LogWriter() {
         val warnings = mutableListOf<String>()

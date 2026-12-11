@@ -116,8 +116,7 @@ internal class BridgeMulticastSocket(
                     loggedOutage = false
                 }
                 try {
-                    backoff = INITIAL_BACKOFF // connected — reset
-                    pump(conn)
+                    pump(conn, onFrameRead = { backoff = INITIAL_BACKOFF })
                 } finally {
                     conn.close()
                 }
@@ -147,12 +146,13 @@ internal class BridgeMulticastSocket(
      * the connection is recycled) when either direction ends — `coroutineScope`
      * cancels the sibling once one throws.
      */
-    private suspend fun pump(conn: DuplexConnection) {
+    private suspend fun pump(conn: DuplexConnection, onFrameRead: () -> Unit) {
         coroutineScope {
             // Reader: decode DATAGRAM_IN frames → emit to incoming.
             launch {
                 while (true) {
                     val frame = BridgeFrameCodec.decode(conn)
+                    onFrameRead()
                     if (frame.type == BridgeFrameCodec.DATAGRAM_IN) {
                         _incoming.emit(BridgeFrameCodec.decodeIn(frame.payload))
                     }
