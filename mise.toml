@@ -18,7 +18,7 @@
 # supports.
 
 [tools]
-java   = "temurin-21.0.11+10.0.LTS"   # CLAUDE.md §3 — JDK 21 LTS, Apple Silicon aarch64.
+java   = "temurin-21"                 # CLAUDE.md §3 — JDK 21 LTS, Apple Silicon aarch64.
 gradle = "9.5.1"                       # Matches gradle/wrapper/gradle-wrapper.properties.
 gh     = "2.94.0"                       # scripts/release.sh uses `gh release create`.
 
@@ -200,10 +200,6 @@ run = "./gradlew dokkaGenerate"
 
 # --- build health ----------------------------------------------------------
 
-[tasks."dependencies:analyze"]
-description = "Dependency hygiene: unused deps, api-vs-implementation misuse, undeclared transitives (dependency-analysis)."
-run = "./gradlew buildHealth"
-
 [tasks."build:profile"]
 description = "Profile a real build — per-task timings, configuration time, dependency resolution (local HTML report)."
 # `--profile` writes build/reports/profile/profile-<timestamp>.html. It stays
@@ -215,30 +211,6 @@ description = "Profile a real build — per-task timings, configuration time, de
 # build feels slow. Deprecations and configuration-cache problems are listed
 # separately in build/reports/problems/problems-report.html on every build.
 run = "./gradlew assemble --profile"
-
-# --- dependencies ----------------------------------------------------------
-# Nothing bumps dependencies automatically: run these, review the diff, open a PR.
-
-[tasks."dependencies:outdated"]
-description = "List dependencies with newer STABLE versions (ben-manes gradle-versions-plugin)."
-# Stable-only (no alpha/beta/rc/snapshot) is enforced by the `stableVersion`
-# predicate in build.gradle.kts (CLAUDE.md §3) — wired into this task's
-# rejectVersionIf and into dependencies:update's versionSelector alike.
-# --no-parallel is REQUIRED: this repo sets org.gradle.parallel=true, but
-# ben-manes' dependencyUpdates collects versions across projects single-threaded
-# and aborts under parallel project execution ("Parallel project execution is
-# not supported").
-run = "./gradlew dependencyUpdates -Drevision=release --no-parallel"
-
-[tasks."dependencies:update"]
-description = "Rewrite gradle/libs.versions.toml to the latest stable versions, then review the diff (version-catalog-update)."
-# Stable-only is enforced by the `stableVersion` predicate in build.gradle.kts,
-# passed to version-catalog-update's `versionSelector` — the same predicate
-# dependencies:outdated uses. VCU no longer drives ben-manes (since 1.0), so it
-# needs no --no-parallel. Not truly interactive: it rewrites the catalog; review
-# with `git diff gradle/libs.versions.toml` and accept or revert. The SKIE-bound
-# `kotlin` ref is VCU-pinned in the root build script: this task never writes it.
-run = "./gradlew versionCatalogUpdate"
 
 # --- publish ---------------------------------------------------------------
 

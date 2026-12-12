@@ -34,7 +34,7 @@ jobs:
       # mise pins the JDK, Gradle bootstrap binary, gh, and python (see
       # /mise.toml). One install gives CI and local dev the same toolchain.
       - name: Set up mise toolchain
-        uses: jdx/mise-action@v4
+        uses: jdx/mise-action@v5
         with:
           install: true
           cache: true
@@ -60,18 +60,12 @@ jobs:
       # `build:samples` compiles the Android + JVM sample apps. They're outside
       # `check`, but an AndroidX bump can raise the compileSdk floor they need
       # (aar-metadata minCompileSdk) — only an app build notices.
-      #
-      # `dependencies:analyze` (buildHealth) reports dependency-hygiene advice as
-      # WARNINGS and exits 0 — it surfaces the report in the log without gating
-      # the merge. Every category that misfires on hierarchical KMP source sets is
-      # tuned in the root build.gradle.kts; read the advice, don't apply it blindly.
       - name: Lint, JVM + Android tests
         run: |
           mise run lint
           mise run test:jvm
           mise run test:android
           mise run build:samples
-          mise run dependencies:analyze
 
       - name: Upload reports on failure
         if: failure()
@@ -81,7 +75,6 @@ jobs:
           path: |
             ssdp/build/reports/
             ssdp-testing/build/reports/
-            build/reports/dependency-analysis/
           if-no-files-found: ignore
 
   # --- Apple leg: the expensive Mac-only verification ------------------------
@@ -96,7 +89,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Set up mise toolchain
-        uses: jdx/mise-action@v4
+        uses: jdx/mise-action@v5
         with:
           install: true
           cache: true
