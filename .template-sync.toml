@@ -209,8 +209,8 @@ synced = "2026-09-24"
 
 [[decision]]
 change = "a09b8a2, 5abb508, 98a2a83, 7d3ed37 (bumps) — toolchain + library bumps (Gradle 9.7.1, AGP 9.4.1, Kotlin 2.4.10/SKIE 0.10.14, kotest, kermit, …)"
-status = "deferred"
-reason = "Owner chose a separate paul-update-repo pass. Only forced pieces taken: DAGP 3.19.2, VCU 1.1.1, compileSdk 37. Carry N-002/N-003 (JDK 21 hold, KGP support gap) with it."
+status = "adopted"
+reason = "Resolved 2026-11-27 by a paul-update-repo pass: every catalog entry to latest stable (see that commit). Original deferral: owner chose a separate pass."
 synced = "2026-09-24"
 
 [[decision]]
@@ -377,13 +377,19 @@ reason = "Removed ben-manes, VCU, and DAGP from build.gradle.kts, libs.versions.
 synced = "2026-12-12"
 
 [[decision]]
-change = "66931a2, b1dbf2e, bf9d84f — Kotlin/AGP/Gradle/Dokka/ktlint toolchain bumps"
-status = "deferred"
-reason = "Toolchain bumps stay in a dedicated paul-update-repo pass."
-synced = "2026-12-12"
-
-[[decision]]
 change = "90d2af4, f2bc787 — template init.sh fix and stray template changeset"
 status = "skipped"
 reason = "Template-only scaffolding and reverted stray file."
 synced = "2026-12-12"
+
+[[decision]]
+change = "b1dbf2e — Dokka 2.2.0 -> 2.3.0 (CVE-2026-84939, path traversal)"
+status = "adopted"
+reason = "Dokka 2.3.0 first (security); then Kotest 6.2.7 and Lifecycle 2.11.1 in the update pass (ben-manes, VCU and DAGP were pruned on main, bf9d84f). Compose BOM held at 2026.09.00 (LESSONS N-020)."
+synced = "2026-11-27"
+
+[[decision]]
+change = "66931a2 — Kotlin 2.4.21 / SKIE 0.10.16 / AGP 9.5.3 / Gradle 9.9.2 (+ android ABI dumps, LESSONS N-012/N-013)"
+status = "adopted"
+reason = "Kotlin 2.4.21, SKIE 0.10.16, AGP 9.5.3, Gradle 9.9.2 (mise pin too); ssdp/api/android dump added. LESSONS N-018..N-020. Language/api version stays KOTLIN_2_3."
+synced = "2026-11-27"
