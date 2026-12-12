@@ -139,7 +139,7 @@ kotest = "6.2.1"
 # The ktlint tool itself (com.pinterest.ktlint:ktlint-cli).
 ktlint-cli = "1.8.0"
 # The org.jlleitschuh.gradle.ktlint Gradle plugin.
-ktlint-gradle = "14.2.0"
+ktlint-gradle = "15.0.0"
 # detekt 1.23.8 is the latest stable; the 2.x line is alpha-only and CLAUDE.md
 # §2 bans pre-stable on main.
 detekt = "1.23.8"
