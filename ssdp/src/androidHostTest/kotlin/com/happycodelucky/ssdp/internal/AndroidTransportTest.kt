@@ -13,6 +13,8 @@ import android.content.ContextWrapper
 import co.touchlab.kermit.LogWriter
 import co.touchlab.kermit.Logger
 import co.touchlab.kermit.Severity
+import com.happycodelucky.appcontext.testing.withAppContext
+import com.happycodelucky.appcontext.testing.withUnsetAppContext
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -49,21 +51,23 @@ class AndroidTransportTest {
 
     @Test
     fun contextFreeClientLocksWithTheStartupCapturedContext() {
-        initAndroidContext(fakeContext)
+        withAppContext(fakeContext) {
+            val transport = contextFreeMulticast(bindInterface = "wlan0")
 
-        val transport = contextFreeMulticast(bindInterface = "wlan0")
-
-        assertSame(fakeContext, transport.lockContext)
-        assertEquals("wlan0", transport.bindInterface)
-        assertTrue(warnings.isEmpty(), "unexpected warnings: $warnings")
+            assertSame(fakeContext, transport.lockContext)
+            assertEquals("wlan0", transport.bindInterface)
+            assertTrue(warnings.isEmpty(), "unexpected warnings: $warnings")
+        }
     }
 
     @Test
     fun contextFreeClientFallsBackToNoLockAndWarnsWithoutACapturedContext() {
-        val transport = contextFreeMulticast(bindInterface = null, captured = null)
+        withUnsetAppContext {
+            val transport = contextFreeMulticast(bindInterface = null)
 
-        assertNull(transport.lockContext)
-        assertTrue(warnings.single().contains("SsdpClient(context)"), "warnings: $warnings")
+            assertNull(transport.lockContext)
+            assertTrue(warnings.single().contains("SsdpClient(context)"), "warnings: $warnings")
+        }
     }
 
     @Test

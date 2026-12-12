@@ -189,9 +189,10 @@ retries: dispatch `release.yml` with a `version` (e.g. `0.7.0-rc.1`), or
   doesn't help; ATS applies regardless. Document this in the iOS host-app setup
   guide next to the multicast entitlement.
 - **Android:** needs a `WifiManager.MulticastLock` (held by the transport) or
-  inbound multicast is dropped. `SsdpClient()` takes it from the application
-  Context `SsdpInitializer` (androidx.startup) captures; with that capture
-  disabled it opens lock-less and warns, and `SsdpClient(context)` is the fix.
+  inbound multicast is dropped. `SsdpClient()` reads `AppContext.contextOrNull`
+  (`com.happycodelucky.appcontext:appcontext`); when `AppContext` is not
+  initialized it opens lock-less and warns, and either `AppContext.install(context)`
+  or `SsdpClient(context)` is the fix.
   Emulators get no inbound multicast at all: `SsdpClient.bridgeAware()` bridges
   there. The type-named factories are the only way to build a client (LESSONS
   D-017). The library manifest contributes
