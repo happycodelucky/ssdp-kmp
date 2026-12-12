@@ -1,11 +1,10 @@
 ---
-title: Adopt appcontext for Android application Context capture
+title: Adopt appcontext and move bindInterface into SsdpClientOptions
 change: major
-description: Replace SsdpInitializer with com.happycodelucky.appcontext:appcontext while preserving SsdpClient(context)
+description: Replace SsdpInitializer with appcontext and move bindInterface out of the SsdpClient factory into SsdpClientOptions
 ---
 
-`:ssdp` now reads the shared Android application `Context` from `com.happycodelucky.appcontext:appcontext` (`AppContext.contextOrNull`) instead of shipping its own `androidx.startup` `SsdpInitializer`.
+Two Android/factory API cleanups for `:ssdp`:
 
-- **Removed `SsdpInitializer` and `androidx.startup` `api` dependency:** Consumers that previously referenced `SsdpInitializer` directly (e.g. in `AppInitializer.initializeComponent(...)`) should use `AppContextInitializer` or `AppContext.install(context)` from `com.happycodelucky.appcontext:appcontext` instead.
-- **Explicit factory preserved:** `SsdpClient(context: Context, bindInterface: String? = null)` remains available unchanged for callers that want to pass a custom `Context`.
-- **Context-free factories unchanged:** `SsdpClient()` and `SsdpClient.bridgeAware()` continue to acquire a `WifiManager.MulticastLock` automatically via `AppContext`.
+- **Shared Android `AppContext`:** `:ssdp` now reads `AppContext.contextOrNull` from `com.happycodelucky.appcontext:appcontext` instead of shipping `SsdpInitializer` and an `api` dependency on `androidx.startup`. Consumers that previously initialized `SsdpInitializer` directly should use `AppContextInitializer` or `AppContext.install(context)`. The explicit `SsdpClient(context: Context, options: SsdpClientOptions = SsdpClientOptions())` factory is preserved for custom `Context` wiring.
+- **`bindInterface` moved to `SsdpClientOptions`:** Removed the top-level `bindInterface` parameter from `SsdpClient(...)` and `SsdpClient(context, ...)` in favor of `SsdpClientOptions(bindInterface = ...)`. Both Kotlin and Swift callers now get a clean zero-arg `SsdpClient()` alongside `SsdpClient(options)`.

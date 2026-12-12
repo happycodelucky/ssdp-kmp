@@ -207,7 +207,7 @@ retries: dispatch `release.yml` with a `version` (e.g. `0.7.0-rc.1`), or
   needed on macOS (only iOS needs the multicast entitlement).
 - **Every platform — interfaces:** the transport joins the group and sends each
   M-SEARCH on every up, multicast-capable interface with an IPv4 address,
-  skipping loopback and point-to-point (VPN) tunnels; `bindInterface` narrows it
+  skipping loopback and point-to-point (VPN) tunnels; `SsdpClientOptions(bindInterface = ...)` narrows it
   to one (`LocalInterface.kt`, LESSONS B-015). IPv4 only: SSDP over IPv6
   (`ff02::c`) isn't implemented, and no TV-class device seen so far answers it.
 - **JVM:** plain `MulticastSocket`.

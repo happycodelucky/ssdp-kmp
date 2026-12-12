@@ -357,9 +357,22 @@ public final class com/happycodelucky/ssdp/SsdpClient$DefaultImpls {
 	public static synthetic fun search-5_5nbZA$default (Lcom/happycodelucky/ssdp/SsdpClient;Ljava/util/Set;ILkotlin/time/Duration;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 }
 
+public final class com/happycodelucky/ssdp/SsdpClientFactoryKt {
+	public static final fun SsdpClient ()Lcom/happycodelucky/ssdp/SsdpClient;
+}
+
+public final class com/happycodelucky/ssdp/SsdpClientOptions {
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBindInterface ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/happycodelucky/ssdp/SsdpClient_jvmKt {
-	public static final fun SsdpClient (Ljava/lang/String;)Lcom/happycodelucky/ssdp/SsdpClient;
-	public static synthetic fun SsdpClient$default (Ljava/lang/String;ILjava/lang/Object;)Lcom/happycodelucky/ssdp/SsdpClient;
+	public static final fun SsdpClient (Lcom/happycodelucky/ssdp/SsdpClientOptions;)Lcom/happycodelucky/ssdp/SsdpClient;
 }
 
 public abstract interface class com/happycodelucky/ssdp/SsdpDeviceListener {

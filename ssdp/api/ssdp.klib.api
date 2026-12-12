@@ -446,6 +446,17 @@ final class com.happycodelucky.ssdp/SpecVersion { // com.happycodelucky.ssdp/Spe
     final fun toString(): kotlin/String // com.happycodelucky.ssdp/SpecVersion.toString|toString(){}[0]
 }
 
+final class com.happycodelucky.ssdp/SsdpClientOptions { // com.happycodelucky.ssdp/SsdpClientOptions|null[0]
+    constructor <init>(kotlin/String? = ...) // com.happycodelucky.ssdp/SsdpClientOptions.<init>|<init>(kotlin.String?){}[0]
+
+    final val bindInterface // com.happycodelucky.ssdp/SsdpClientOptions.bindInterface|{}bindInterface[0]
+        final fun <get-bindInterface>(): kotlin/String? // com.happycodelucky.ssdp/SsdpClientOptions.bindInterface.<get-bindInterface>|<get-bindInterface>(){}[0]
+
+    final fun equals(kotlin/Any?): kotlin/Boolean // com.happycodelucky.ssdp/SsdpClientOptions.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // com.happycodelucky.ssdp/SsdpClientOptions.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // com.happycodelucky.ssdp/SsdpClientOptions.toString|toString(){}[0]
+}
+
 final class com.happycodelucky.ssdp/SsdpHeaders { // com.happycodelucky.ssdp/SsdpHeaders|null[0]
     final val asMap // com.happycodelucky.ssdp/SsdpHeaders.asMap|{}asMap[0]
         final fun <get-asMap>(): kotlin.collections/Map<kotlin/String, kotlin/String> // com.happycodelucky.ssdp/SsdpHeaders.asMap.<get-asMap>|<get-asMap>(){}[0]
@@ -522,5 +533,6 @@ sealed class com.happycodelucky.ssdp/SsdpError : kotlin/Exception { // com.happy
 }
 
 final fun (com.happycodelucky.ssdp/DiscoveredDevice).com.happycodelucky.ssdp/cachedDescription(com.happycodelucky.ssdp/SsdpClient): com.happycodelucky.ssdp/DeviceDescription? // com.happycodelucky.ssdp/cachedDescription|cachedDescription@com.happycodelucky.ssdp.DiscoveredDevice(com.happycodelucky.ssdp.SsdpClient){}[0]
-final fun com.happycodelucky.ssdp/SsdpClient(kotlin/String? = ...): com.happycodelucky.ssdp/SsdpClient // com.happycodelucky.ssdp/SsdpClient|SsdpClient(kotlin.String?){}[0]
+final fun com.happycodelucky.ssdp/SsdpClient(): com.happycodelucky.ssdp/SsdpClient // com.happycodelucky.ssdp/SsdpClient|SsdpClient(){}[0]
+final fun com.happycodelucky.ssdp/SsdpClient(com.happycodelucky.ssdp/SsdpClientOptions): com.happycodelucky.ssdp/SsdpClient // com.happycodelucky.ssdp/SsdpClient|SsdpClient(com.happycodelucky.ssdp.SsdpClientOptions){}[0]
 final suspend fun (com.happycodelucky.ssdp/DiscoveredDevice).com.happycodelucky.ssdp/description(com.happycodelucky.ssdp/SsdpClient, kotlin/Boolean = ...): com.happycodelucky.kotlinresult/Result<com.happycodelucky.ssdp/DeviceDescription> // com.happycodelucky.ssdp/description|description@com.happycodelucky.ssdp.DiscoveredDevice(com.happycodelucky.ssdp.SsdpClient;kotlin.Boolean){}[0]

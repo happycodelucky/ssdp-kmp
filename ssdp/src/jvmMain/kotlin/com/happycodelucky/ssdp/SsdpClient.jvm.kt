@@ -17,9 +17,9 @@ import kotlin.time.Clock
 import kotlin.time.TimeSource
 
 @Throws(SsdpError::class)
-public actual fun SsdpClient(bindInterface: String?): SsdpClient =
+public actual fun SsdpClient(options: SsdpClientOptions): SsdpClient =
     SsdpClientImpl(
-        socketFactory = { openMulticastSocket(bindInterface) },
+        socketFactory = { openMulticastSocket(options.bindInterface) },
         parentScope = newClientScope(),
         clock = Clock.System,
         timeSource = TimeSource.Monotonic,
