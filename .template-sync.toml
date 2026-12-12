@@ -7,8 +7,8 @@
 [template]
 repo = "https://github.com/happycodelucky/kmp-template"
 branch = "main"
-last_synced = "d630f0d4db51bfc6900ee247d1f3289d46179c56"
-last_synced_date = "2026-11-27"
+last_synced = "bf9d84ff22b163202d8de7746be8cd87de84f73a"
+last_synced_date = "2026-12-12"
 
 # Render map: how template paths and text read in this repo. Generated from the template's
 # scripts/init.sh rules; edit it where this repo deliberately differs. Replacements are
@@ -339,44 +339,57 @@ status = "adopted"
 reason = "renovate.json5 deleted; Renovate mentions removed from mise.toml, build.gradle.kts, changeset.yml, .changeset/README.md."
 synced = "2026-09-27"
 
+
 [[decision]]
-change = "6a98e22 — jdx/mise-action v4 -> v5 (supply-chain security fix)"
+change = "01a8656, bf9d84f — Dependabot version updates (with Kotlin + Compose BOM ignores)"
+status = "adapted"
+reason = "Added .github/dependabot.yml (gradle, github-actions; no pip since ssdp has no docs site) with Kotlin and Compose BOM ignores; updated changeset.yml."
+synced = "2026-12-12"
+
+[[decision]]
+change = "f7e3b33 — template androidx.startup initializer"
+status = "skipped"
+reason = "ssdp already has SsdpInitializer and will migrate to com.happycodelucky.appcontext:appcontext:0.1.0."
+synced = "2026-12-12"
+
+[[decision]]
+change = "3d7c12c — fix stale mise task names in API/ABI comments"
+status = "skipped"
+reason = "Already uses current api:check / api:dump task names."
+synced = "2026-12-12"
+
+[[decision]]
+change = "6a98e22 — bump jdx/mise-action to v5 in CI (security fix)"
 status = "adopted"
-reason = "ci.yml (2 uses) + release.yml. mise.toml pins every tool, so v5's 24h minimum_release_age default doesn't apply. First exercised by the sync PR's CI."
-synced = "2026-11-27"
+reason = "Bumped jdx/mise-action v4 → v5 across ci.yml and release.yml."
+synced = "2026-12-12"
+
+[[decision]]
+change = "2bf7704 — bump mkdocs toolchain (security fix)"
+status = "skipped"
+reason = "ssdp has no mkdocs site."
+synced = "2026-12-12"
+
+[[decision]]
+change = "bf9d84f — prune ben-manes-versions, version-catalog-update, and dependency-analysis"
+status = "adopted"
+reason = "Removed ben-manes, VCU, and DAGP from build.gradle.kts, libs.versions.toml, mise.toml, ci.yml, and CONTRIBUTING.md."
+synced = "2026-12-12"
+
+[[decision]]
+change = "90d2af4, f2bc787 — template init.sh fix and stray template changeset"
+status = "skipped"
+reason = "Template-only scaffolding and reverted stray file."
+synced = "2026-12-12"
 
 [[decision]]
 change = "b1dbf2e — Dokka 2.2.0 -> 2.3.0 (CVE-2026-84939, path traversal)"
 status = "adopted"
-reason = "Dokka 2.3.0 first (security); then the rest (DAGP 3.20.4, ben-manes 0.67.0 with outputFormatter pinned to plain, VCU 1.1.2, Kotest 6.2.7, Lifecycle 2.11.1) in the update pass. Compose BOM held at 2026.09.00 (LESSONS N-020)."
-synced = "2026-11-27"
-
-[[decision]]
-change = "01a8656 — Dependabot version updates"
-status = "skipped"
-reason = "Owner declined: dependency bumps stay manual via paul-update-repo and mise dependencies:* tasks."
-synced = "2026-11-27"
-
-[[decision]]
-change = "f7e3b33 — androidx.startup initializer (+ LESSONS D-006, CLAUDE.md §9 note)"
-status = "skipped"
-reason = "ssdp already ships SsdpInitializer with the tools:node=merge provider (LESSONS D-017); template's lesson/note describe its placeholder SrcInitializer."
-synced = "2026-11-27"
-
-[[decision]]
-change = "3d7c12c — fix stale apiCheck/apiDump names in comments"
-status = "skipped"
-reason = "No stale names in ssdp (grep clean)."
+reason = "Dokka 2.3.0 first (security); then Kotest 6.2.7 and Lifecycle 2.11.1 in the update pass (ben-manes, VCU and DAGP were pruned on main, bf9d84f). Compose BOM held at 2026.09.00 (LESSONS N-020)."
 synced = "2026-11-27"
 
 [[decision]]
 change = "66931a2 — Kotlin 2.4.21 / SKIE 0.10.16 / AGP 9.5.3 / Gradle 9.9.2 (+ android ABI dumps, LESSONS N-012/N-013)"
 status = "adopted"
 reason = "Kotlin 2.4.21, SKIE 0.10.16, AGP 9.5.3, Gradle 9.9.2 (mise pin too); ssdp/api/android dump added. LESSONS N-018..N-020. Language/api version stays KOTLIN_2_3."
-synced = "2026-11-27"
-
-[[decision]]
-change = "2bf7704, 90d2af4, f2bc787 — mkdocs pins, init.sh Src*.kt rename, template changeset"
-status = "skipped"
-reason = "Docs-site / init.sh / template-only."
 synced = "2026-11-27"

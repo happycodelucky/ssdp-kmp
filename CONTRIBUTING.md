@@ -23,7 +23,7 @@ also not mise-managed: `brew install xcodegen` if you need it.
 2. Keep the `expect`/`actual` seam tiny; push logic into `commonMain`.
 3. Public API that crosses to Swift? Apply CLAUDE.md §7 (SKIE) at design time.
 4. Adding a dependency? Web-search the latest stable and add it to
-   `gradle/libs.versions.toml` only. `mise run dependencies:outdated` helps.
+   `gradle/libs.versions.toml` only.
 5. Changing the public API on purpose? Regenerate the committed ABI dump with
    `mise run api:dump` and review the `*/api/` diff like any other change —
    `check` fails on an unreviewed public-surface change (CLAUDE.md §8).
