@@ -14,7 +14,9 @@ import com.happycodelucky.reachable.Reachability
 import com.happycodelucky.ssdp.SsdpClient
 import com.happycodelucky.ssdp.SsdpError
 import com.happycodelucky.ssdp.internal.bridge.BridgeMulticastSocket
+import com.happycodelucky.ssdp.internal.bridge.ktorTcpConnect
 import com.happycodelucky.ssdp.isSsdpBridgeNeeded
+import kotlinx.coroutines.Dispatchers
 import kotlin.time.Clock
 import kotlin.time.TimeSource
 
@@ -100,7 +102,13 @@ internal fun androidSsdpClient(transport: AndroidTransport): SsdpClient =
 
         is AndroidTransport.Bridge -> {
             SsdpClientImpl(
-                socketFactory = { BridgeMulticastSocket(host = transport.host, port = transport.port) },
+                socketFactory = {
+                    BridgeMulticastSocket(
+                        host = transport.host,
+                        port = transport.port,
+                        connect = ktorTcpConnect(Dispatchers.IO),
+                    )
+                },
                 parentScope = newClientScope(),
                 clock = Clock.System,
                 timeSource = TimeSource.Monotonic,

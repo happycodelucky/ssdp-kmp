@@ -16,6 +16,7 @@ import app.cash.turbine.test
 import co.touchlab.kermit.LogWriter
 import co.touchlab.kermit.Logger
 import co.touchlab.kermit.Severity
+import com.happycodelucky.ssdp.internal.TestTimeSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceTimeBy
@@ -25,6 +26,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class BridgeMulticastSocketTest {
@@ -208,6 +210,87 @@ class BridgeMulticastSocketTest {
 
                 socket.close()
             }
+        }
+
+    @Test
+    fun immediateDisconnectWithoutAnyFrameStillBacksOffExponentially() =
+        runTest {
+            val connector = FakeConnector()
+            val socket =
+                BridgeMulticastSocket(
+                    host = "10.0.2.2",
+                    port = 1901,
+                    connect = connector.connect,
+                    parentScope = backgroundScope,
+                    timeSource = TestTimeSource(testScheduler),
+                )
+            runCurrent()
+            assertEquals(1, connector.connectCount)
+
+            // First connection drops immediately with zero frames read → 200ms backoff.
+            connector.connections.last().close()
+            advanceTimeBy(200.milliseconds)
+            runCurrent()
+            assertEquals(2, connector.connectCount)
+
+            // Second connection also drops immediately with zero frames → backoff must
+            // double to 400ms instead of resetting to 200ms on TCP connect alone.
+            connector.connections.last().close()
+            advanceTimeBy(250.milliseconds)
+            runCurrent()
+            assertEquals(2, connector.connectCount)
+
+            advanceTimeBy(200.milliseconds)
+            runCurrent()
+            assertEquals(3, connector.connectCount)
+
+            // Once a valid frame is read, backoff resets back to 200ms.
+            connector.connections.last().feed(BridgeFrameCodec.encodeIn("10.0.0.9:1900", "NOTIFY * HTTP/1.1\r\n\r\n"))
+            runCurrent()
+            connector.connections.last().close()
+            advanceTimeBy(200.milliseconds)
+            runCurrent()
+            assertEquals(4, connector.connectCount)
+
+            socket.close()
+        }
+
+    @Test
+    fun idleHealthyConnectionResetsBackoffWithoutFrames() =
+        runTest {
+            val connector = FakeConnector()
+            val socket =
+                BridgeMulticastSocket(
+                    host = "10.0.2.2",
+                    port = 1901,
+                    connect = connector.connect,
+                    parentScope = backgroundScope,
+                    timeSource = TestTimeSource(testScheduler),
+                )
+            runCurrent()
+            assertEquals(1, connector.connectCount)
+
+            // Two rapid drops escalate backoff to 800ms.
+            connector.connections.last().close()
+            advanceTimeBy(200.milliseconds)
+            runCurrent()
+            assertEquals(2, connector.connectCount)
+
+            connector.connections.last().close()
+            advanceTimeBy(400.milliseconds)
+            runCurrent()
+            assertEquals(3, connector.connectCount)
+
+            // Third connection stays up idle (zero frames) past the healthy duration,
+            // then drops (e.g. daemon restart). Backoff must reset to 200ms.
+            advanceTimeBy(10.seconds)
+            runCurrent()
+            connector.connections.last().close()
+            advanceTimeBy(200.milliseconds)
+            runCurrent()
+            assertEquals(4, connector.connectCount)
+
+            socket.close()
         }
 
     /** Captures log lines emitted to Kermit's global logger during a test. */

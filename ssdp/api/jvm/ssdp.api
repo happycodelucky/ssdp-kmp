@@ -413,8 +413,9 @@ public final class com/happycodelucky/ssdp/SsdpHeaders$Companion {
 }
 
 public final class com/happycodelucky/ssdp/bridge/BridgeDaemonKt {
+	public static final field DEFAULT_BRIDGE_BIND_HOST Ljava/lang/String;
 	public static final field DEFAULT_BRIDGE_PORT I
-	public static final fun runSsdpBridgeDaemon (ILjava/lang/String;)V
-	public static synthetic fun runSsdpBridgeDaemon$default (ILjava/lang/String;ILjava/lang/Object;)V
+	public static final fun runSsdpBridgeDaemon (ILjava/lang/String;Ljava/lang/String;)V
+	public static synthetic fun runSsdpBridgeDaemon$default (ILjava/lang/String;Ljava/lang/String;ILjava/lang/Object;)V
 }
 

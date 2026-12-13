@@ -254,11 +254,13 @@ Emulators sit behind a user-mode NAT and **never receive inbound UDP multicast**
 val client = SsdpClient.bridgeAware()
 ```
 
-Start the host daemon first (it does the real multicast on your LAN):
+Start the host daemon first (it does the real multicast on your LAN; binds to
+`127.0.0.1` by default, which the Android emulator reaches via `10.0.2.2`):
 
 ```sh
-mise run app:bridge            # listen on 1901
-mise run app:bridge -- 1901    # explicit port
+mise run app:bridge                                 # listen on 127.0.0.1:1901
+mise run app:bridge -- 1901                         # explicit port
+./gradlew :ssdp-bridge:run --args="1901 - 0.0.0.0"  # override bind host (Genymotion / remote)
 ```
 
 `SsdpClient.bridgeAware(useBridge = isSsdpBridgeNeeded(), host = "10.0.2.2", port = 1901)`
