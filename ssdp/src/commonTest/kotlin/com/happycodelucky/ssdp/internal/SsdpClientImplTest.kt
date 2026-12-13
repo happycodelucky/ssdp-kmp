@@ -545,6 +545,41 @@ class SsdpClientImplTest {
         }
 
     @Test
+    fun onNetworkChangedStopsOldReceiveLoopBeforeResetSoBufferedLanADatagramCannotLeak() =
+        runTest {
+            val firstSocket = FakeMulticastSocket()
+            val secondSocket = FakeMulticastSocket()
+            val sockets = ArrayDeque(listOf(firstSocket, secondSocket))
+            val client =
+                SsdpClientImpl(
+                    socketFactory = { sockets.removeFirst() },
+                    parentScope = this,
+                    clock = TestClock(testScheduler),
+                    timeSource = TestTimeSource(testScheduler),
+                    httpClient = descriptionMock(),
+                )
+            runCurrent()
+
+            // Buffer a LAN-A datagram on firstSocket without advancing the
+            // receive loop, then switch networks immediately. Because rebindSocket
+            // cancels and joins the old receive loop before registry.reset(), the
+            // buffered LAN-A datagram cannot leak into LAN-B's registry.
+            firstSocket.deliver(Fixtures.NOTIFY_ALIVE_ROKU)
+            client.onNetworkChanged(NetworkKey("Wifi", "192.168.1.0/24"), NetworkKey("Wifi", "10.0.0.0/24"))
+            runCurrent()
+
+            assertTrue(firstSocket.closed)
+            assertTrue(client.devices.value.isEmpty())
+
+            // LAN-B socket is actively collecting after the reset.
+            secondSocket.deliver(Fixtures.MSEARCH_RESPONSE_SONOS)
+            runCurrent()
+            assertEquals(1, client.devices.value.size)
+
+            client.close()
+        }
+
+    @Test
     fun onNetworkChangedKeepsPreviousSocketWhenReopenFails() =
         runTest {
             val firstSocket = FakeMulticastSocket()

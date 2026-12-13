@@ -398,4 +398,46 @@ class FakeSsdpClientTest {
                 assertEquals(null, fake.cachedDescription("u2"))
             }
         }
+
+    @Test
+    fun throwingListenerIsRecordedAndDoesNotBlockOthersWhileAssertionErrorPropagates() =
+        runTest {
+            withFakeSsdpClient { fake ->
+                val healthy = RecordingListener()
+                val boom = IllegalStateException("listener boom")
+                fake.addListener(
+                    object : SsdpDeviceListener {
+                        override fun onFound(device: DiscoveredDevice) = throw boom
+
+                        override fun onUpdated(device: DiscoveredDevice) = Unit
+
+                        override fun onRemoved(device: DiscoveredDevice, reason: DeviceChange.Removed.Reason) = Unit
+                    },
+                )
+                fake.addListener(healthy)
+
+                fake.emitFound(device("u1"))
+                assertEquals(listOf("found:u1"), healthy.events)
+                assertEquals(listOf<Throwable>(boom), fake.listenerErrors)
+
+                val assertion = AssertionError("test assertion failed")
+                fake.addListener(
+                    object : SsdpDeviceListener {
+                        override fun onFound(device: DiscoveredDevice) = throw assertion
+
+                        override fun onUpdated(device: DiscoveredDevice) = Unit
+
+                        override fun onRemoved(device: DiscoveredDevice, reason: DeviceChange.Removed.Reason) = Unit
+                    },
+                )
+                val caught =
+                    try {
+                        fake.emitFound(device("u2"))
+                        null
+                    } catch (e: AssertionError) {
+                        e
+                    }
+                assertEquals(assertion, caught)
+            }
+        }
 }

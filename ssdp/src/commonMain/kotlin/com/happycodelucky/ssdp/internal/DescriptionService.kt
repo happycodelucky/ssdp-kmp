@@ -56,6 +56,10 @@ import kotlin.time.Instant
  *   the least recently left network is dropped first.
  * @param parkedTtl how long a parked network's descriptions stay restorable. A
  *   network not rejoined within it is refetched from scratch.
+ * @param currentLocation returns the registry's currently known `LOCATION` for
+ *   a USN (or `null` when unknown). Prevents a caller holding a stale
+ *   [DiscoveredDevice] snapshot from displacing a newer `LOCATION`'s in-flight
+ *   fetch or cache entry.
  */
 internal class DescriptionService(
     private val scope: CoroutineScope,
@@ -66,6 +70,7 @@ internal class DescriptionService(
     private val negativeTtl: Duration = 30.seconds,
     private val maxParkedNetworks: Int = DEFAULT_MAX_PARKED_NETWORKS,
     private val parkedTtl: Duration = 24.hours,
+    private val currentLocation: (String) -> String? = { null },
 ) {
     private val mutex = Mutex()
     private val entries = mutableMapOf<String, Entry>() // key = usn
@@ -121,6 +126,15 @@ internal class DescriptionService(
     suspend fun describe(device: DiscoveredDevice, refresh: Boolean = false): Result<DeviceDescription> {
         val location = device.location ?: return Result.failure(DescriptionException.NotFound(device.usn))
         val usn = device.usn
+
+        // If the registry already tracks this USN at a different LOCATION, the
+        // caller passed a stale DiscoveredDevice snapshot. Fetch directly
+        // without touching the cache or displacing the live LOCATION's in-flight
+        // fetch.
+        val liveLocation = currentLocation(usn)
+        if (liveLocation != null && liveLocation != location) {
+            return fetchAndParse(location)
+        }
 
         val deferred =
             mutex.withLock {
@@ -241,6 +255,8 @@ internal class DescriptionService(
             // newer fetch under the same USN.
             if (inFlight[usn]?.token == token) {
                 inFlight.remove(usn)
+                val liveLocation = currentLocation(usn)
+                if (liveLocation != null && liveLocation != location) return result
                 result.fold(
                     onSuccess = { description ->
                         entries[usn] = Entry.Success(location, description)
@@ -250,14 +266,17 @@ internal class DescriptionService(
                         // A failed *refresh* for the SAME LOCATION must not
                         // clobber a still-valid cached Success (a transient blip
                         // shouldn't evict good data). If the device moved to a
-                        // new LOCATION, drop the stale Success instead.
+                        // new LOCATION, drop the stale Success unconditionally.
                         val existing = entries[usn]
                         val keepPriorSuccess = refresh && existing is Entry.Success && existing.sourceUrl == location
-                        if (!keepPriorSuccess && error is DescriptionException) {
+                        if (!keepPriorSuccess) {
                             if (existing is Entry.Success && existing.sourceUrl != location) {
+                                entries.remove(usn)
                                 successSnapshot.value = successSnapshot.value - usn
                             }
-                            entries[usn] = Entry.Failure(location, error, clock.now() + negativeTtl)
+                            if (error is DescriptionException) {
+                                entries[usn] = Entry.Failure(location, error, clock.now() + negativeTtl)
+                            }
                         }
                     },
                 )

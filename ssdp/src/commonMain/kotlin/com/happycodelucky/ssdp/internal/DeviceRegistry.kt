@@ -26,7 +26,6 @@ import com.happycodelucky.ssdp.SearchTarget
 import com.happycodelucky.ssdp.SsdpHeaders
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -56,15 +55,19 @@ internal class DeviceRegistry(private val scope: CoroutineScope, private val clo
     private val devices = MutableStateFlow<Map<String, DiscoveredDevice>>(emptyMap())
 
     // replay = 0: changes are live deltas; late subscribers read the StateFlow
-    // snapshot for current state. DROP_OLDEST + tryEmit inside the lock ensures
-    // a slow subscriber (or a large reset) never suspends ingest or reorders
-    // deltas relative to [deviceSet].
+    // snapshot for current state. Default SUSPEND overflow paired with an
+    // unbounded overflow queue drained outside [mutex] ensures a large reset or
+    // slow collector neither suspends ingest inside the lock nor silently drops
+    // deltas (e.g., DescriptionService evictions or SsdpDeviceListener callbacks).
     private val _changes =
         MutableSharedFlow<DeviceChange>(
             replay = 0,
             extraBufferCapacity = CHANGE_BUFFER_CAPACITY,
-            onBufferOverflow = BufferOverflow.DROP_OLDEST,
         )
+
+    /** Pending deltas when [_changes]'s buffer is full; guarded by [mutex]. */
+    private val overflow = ArrayDeque<DeviceChange>()
+    private var drainJob: Job? = null
 
     /** Per-USN expiry timer jobs + monotonic generation, so re-announcements reschedule cleanly. */
     private val expiryJobs = mutableMapOf<String, ExpiryTimer>()
@@ -133,7 +136,7 @@ internal class DeviceRegistry(private val scope: CoroutineScope, private val clo
             cancelAllExpiryLocked()
             devices.value = emptyMap()
             evicted.forEach { device ->
-                _changes.tryEmit(DeviceChange.Removed(device, reason))
+                publishChangeLocked(DeviceChange.Removed(device, reason))
             }
         }
     }
@@ -179,7 +182,7 @@ internal class DeviceRegistry(private val scope: CoroutineScope, private val clo
                     isMaterialChange(existing, updated) -> DeviceChange.Updated(updated)
                     else -> null // pure refresh (same boot/location); no event, but expiry was rescheduled.
                 }
-            if (change != null) _changes.tryEmit(change)
+            if (change != null) publishChangeLocked(change)
         }
     }
 
@@ -194,7 +197,7 @@ internal class DeviceRegistry(private val scope: CoroutineScope, private val clo
             val device = devices.value[usn] ?: return@withLock
             expiryJobs.remove(usn)?.job?.cancel()
             devices.value = devices.value - usn
-            _changes.tryEmit(DeviceChange.Removed(device, reason))
+            publishChangeLocked(DeviceChange.Removed(device, reason))
         }
     }
 
@@ -214,10 +217,41 @@ internal class DeviceRegistry(private val scope: CoroutineScope, private val clo
                     expiryJobs.remove(usn)
                     val device = devices.value[usn] ?: return@withLock
                     devices.value = devices.value - usn
-                    _changes.tryEmit(DeviceChange.Removed(device, DeviceChange.Removed.Reason.Expired))
+                    publishChangeLocked(DeviceChange.Removed(device, DeviceChange.Removed.Reason.Expired))
                 }
             }
         expiryJobs[usn] = ExpiryTimer(job = job, generation = generation)
+    }
+
+    /**
+     * Must be called while holding [mutex].
+     *
+     * Fast path: when no overflow drain is active, emit directly into [_changes]'s
+     * buffer (zero subscribers always succeeds immediately, so pre-subscription
+     * events are never queued). If the buffer is full, append to [overflow] and
+     * launch a single drainer so deltas stay in strict FIFO order without
+     * suspending under [mutex] or dropping events.
+     */
+    private fun publishChangeLocked(change: DeviceChange) {
+        if (overflow.isEmpty() && drainJob == null && _changes.tryEmit(change)) return
+        overflow.addLast(change)
+        if (drainJob == null) {
+            drainJob = scope.launch { drainOverflow() }
+        }
+    }
+
+    private suspend fun drainOverflow() {
+        while (true) {
+            val next =
+                mutex.withLock {
+                    if (overflow.isEmpty()) {
+                        drainJob = null
+                        return
+                    }
+                    overflow.removeFirst()
+                }
+            _changes.emit(next)
+        }
     }
 
     /** Must be called while holding [mutex]. */

@@ -15,9 +15,16 @@ import kotlin.time.Instant
 /**
  * A device or service currently believed to be present on the network.
  *
- * Identity is [usn] (Unique Service Name) — the registry keys its map by USN,
- * so re-announcements and M-SEARCH responses for the same `usn` update one
- * record rather than creating duplicates.
+ * The registry keys its map by [usn] (Unique Service Name), so re-announcements
+ * and M-SEARCH responses for the same `usn` update one record rather than
+ * creating duplicates.
+ *
+ * Equality ([equals] / [hashCode]) compares the announced identity and metadata
+ * fields ([usn], [target], [location], [server], [cacheControl], [bootId],
+ * [configId], [otherHeaders]) and deliberately excludes the lifecycle
+ * timestamps ([firstSeen], [lastSeen], [expiresAt]). That way pure refresh
+ * announcements conflate on [SsdpClient.devices] instead of triggering
+ * unnecessary downstream UI updates, while metadata updates still emit.
  *
  * @property usn `USN` — the stable unique identity. The registry key.
  * @property target The `ST`/`NT` this device announced under
@@ -77,9 +84,6 @@ public class DiscoveredDevice(
             cacheControl == other.cacheControl &&
             bootId == other.bootId &&
             configId == other.configId &&
-            firstSeen == other.firstSeen &&
-            lastSeen == other.lastSeen &&
-            expiresAt == other.expiresAt &&
             otherHeaders == other.otherHeaders
     }
 
@@ -91,9 +95,6 @@ public class DiscoveredDevice(
         result = 31 * result + (cacheControl?.hashCode() ?: 0)
         result = 31 * result + (bootId ?: 0)
         result = 31 * result + (configId ?: 0)
-        result = 31 * result + firstSeen.hashCode()
-        result = 31 * result + lastSeen.hashCode()
-        result = 31 * result + (expiresAt?.hashCode() ?: 0)
         result = 31 * result + otherHeaders.hashCode()
         return result
     }

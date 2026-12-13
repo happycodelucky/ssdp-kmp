@@ -88,6 +88,7 @@ internal class SsdpClientImpl(
             clock = clock,
             httpClient = httpClient,
             registryChanges = registry.changes,
+            currentLocation = { usn -> registry.deviceSet.value[usn]?.location },
         )
 
     override val devices: StateFlow<Map<String, DiscoveredDevice>> get() = registry.deviceSet
@@ -225,19 +226,27 @@ internal class SsdpClientImpl(
     }
 
     /**
-     * Reset the registry and re-bind the transport — invoked by [NetworkMonitor]
+     * Re-bind the transport and reset the registry — invoked by [NetworkMonitor]
      * when the active network's identity changes from [previous] to [current].
-     * The description cache parks the old network's descriptions (and restores
-     * the new one's) *before* the reset, so the reset's `Removed(_, NetworkChanged)`
-     * events can't race it. Re-opening the socket re-enumerates interfaces and
-     * joins the multicast group on the new LAN; active searches then probe
-     * immediately rather than waiting for the next retransmit step.
+     *
+     * Ordering matters:
+     * 1. [rebindSocket] opens the replacement socket, cancels and joins the old
+     *    receive loop, and closes the old socket while keeping the new receive
+     *    loop lazy — so no buffered LAN-A datagrams can be ingested after the
+     *    reset, and no LAN-B datagrams are ingested before it.
+     * 2. [DescriptionService.switchNetwork] parks the old network's descriptions
+     *    (and restores the new one's) *before* the reset so the reset's
+     *    `Removed(_, NetworkChanged)` events cannot race it.
+     * 3. [DeviceRegistry.reset] clears LAN-A devices.
+     * 4. The new receive loop starts and active searches probe immediately.
      */
     internal suspend fun onNetworkChanged(previous: NetworkKey, current: NetworkKey) {
         if (closed.value) return
+        val newReceive = rebindSocket()
+        if (closed.value) return
         descriptionService.switchNetwork(previous, current)
         registry.reset()
-        rebindSocket()
+        if (!closed.value) newReceive?.start()
         searches.sendImmediate()
     }
 
@@ -261,7 +270,12 @@ internal class SsdpClientImpl(
             }
         }
 
-    private fun rebindSocket() {
+    /**
+     * Swap in a freshly opened socket, stop and join the previous receive loop,
+     * and return the new (still-lazy) receive loop for [onNetworkChanged] to
+     * start after [DeviceRegistry.reset] completes.
+     */
+    private suspend fun rebindSocket(): Job? {
         val replacement =
             try {
                 socketFactory()
@@ -269,7 +283,7 @@ internal class SsdpClientImpl(
                 throw e
             } catch (e: Exception) {
                 ssdpLog.w(e) { "Failed to re-open SSDP socket after network change; keeping previous socket" }
-                return
+                return null
             }
         var oldSocket: MulticastSocket? = null
         var oldReceive: Job? = null
@@ -291,11 +305,12 @@ internal class SsdpClientImpl(
         }
         if (closeReplacement) {
             runCatching { replacement.close() }
-            return
+            return null
         }
         oldReceive?.cancel()
         oldSocket?.let { runCatching { it.close() } }
-        newReceive?.start()
+        oldReceive?.join()
+        return newReceive
     }
 
     internal fun isActive(): Boolean = !closed.value && job.isActive

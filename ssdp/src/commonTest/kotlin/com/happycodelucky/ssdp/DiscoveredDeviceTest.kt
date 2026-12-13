@@ -14,20 +14,26 @@ import kotlin.test.assertNull
 import kotlin.time.Instant
 
 class DiscoveredDeviceTest {
-    private fun device(location: String?, bootId: Int? = null, server: String? = null) =
-        DiscoveredDevice(
-            usn = "uuid:x::urn:schemas-upnp-org:device:ZonePlayer:1",
-            target = SearchTarget.RootDevice,
-            location = location,
-            server = server,
-            cacheControl = null,
-            bootId = bootId,
-            configId = null,
-            firstSeen = Instant.fromEpochSeconds(0),
-            lastSeen = Instant.fromEpochSeconds(0),
-            expiresAt = null,
-            otherHeaders = SsdpHeaders.EMPTY,
-        )
+    private fun device(
+        location: String?,
+        bootId: Int? = null,
+        server: String? = null,
+        firstSeen: Instant = Instant.fromEpochSeconds(0),
+        lastSeen: Instant = Instant.fromEpochSeconds(0),
+        expiresAt: Instant? = null,
+    ) = DiscoveredDevice(
+        usn = "uuid:x::urn:schemas-upnp-org:device:ZonePlayer:1",
+        target = SearchTarget.RootDevice,
+        location = location,
+        server = server,
+        cacheControl = null,
+        bootId = bootId,
+        configId = null,
+        firstSeen = firstSeen,
+        lastSeen = lastSeen,
+        expiresAt = expiresAt,
+        otherHeaders = SsdpHeaders.EMPTY,
+    )
 
     @Test
     fun addressIsHostOfLocation() {
@@ -48,14 +54,22 @@ class DiscoveredDeviceTest {
     }
 
     @Test
-    fun equalityComparesAllFieldsNotJustUsn() {
+    fun equalityComparesMetadataAndIgnoresLifecycleTimestamps() {
         val a = device("http://192.168.4.20:1400/desc.xml", bootId = 1, server = "Sonos/1")
-        val same = device("http://192.168.4.20:1400/desc.xml", bootId = 1, server = "Sonos/1")
+        val refreshed =
+            device(
+                location = "http://192.168.4.20:1400/desc.xml",
+                bootId = 1,
+                server = "Sonos/1",
+                firstSeen = Instant.fromEpochSeconds(10),
+                lastSeen = Instant.fromEpochSeconds(60),
+                expiresAt = Instant.fromEpochSeconds(1860),
+            )
         val moved = device("http://192.168.4.21:1400/desc.xml", bootId = 1, server = "Sonos/1")
         val rebooted = device("http://192.168.4.20:1400/desc.xml", bootId = 2, server = "Sonos/1")
 
-        assertEquals(a, same)
-        assertEquals(a.hashCode(), same.hashCode())
+        assertEquals(a, refreshed)
+        assertEquals(a.hashCode(), refreshed.hashCode())
         assertNotEquals(a, moved)
         assertNotEquals(a, rebooted)
     }

@@ -66,13 +66,19 @@ class DeviceRegistryTest {
         }
 
     @Test
-    fun deviceSetStateFlowEmitsWhenLocationChanges() =
+    fun deviceSetStateFlowEmitsWhenLocationChangesAndConflatesPureRefreshes() =
         runTest {
             val registry = newRegistry()
             registry.deviceSet.test {
                 assertEquals(emptyMap(), awaitItem())
                 ingestAlive(registry, location = "http://192.168.1.77:8060/dial/dd.xml")
                 assertEquals("http://192.168.1.77:8060/dial/dd.xml", awaitItem()[ROKU_USN]?.location)
+
+                // Pure refresh at a later timestamp: lastSeen/expiresAt advance,
+                // but metadata is unchanged → StateFlow conflates, no extra UI emit.
+                advanceTimeBy(60.seconds)
+                ingestAlive(registry, location = "http://192.168.1.77:8060/dial/dd.xml")
+                expectNoEvents()
 
                 ingestAlive(registry, location = "http://192.168.1.99:8060/dial/dd.xml")
                 assertEquals("http://192.168.1.99:8060/dial/dd.xml", awaitItem()[ROKU_USN]?.location)
@@ -244,6 +250,33 @@ class DeviceRegistryTest {
             assertEquals(300, registry.deviceSet.value.size)
 
             registry.reset(DeviceChange.Removed.Reason.Cleared)
+            assertTrue(registry.deviceSet.value.isEmpty())
+        }
+
+    @Test
+    fun largeResetDeliversEveryDeltaToActiveCollectorWithoutDrops() =
+        runTest {
+            val registry = newRegistry()
+            val expectedUsns = (0 until 300).map { "uuid:device-$it::upnp:rootdevice" }
+            expectedUsns.forEach { usn ->
+                ingestAlive(registry, usn = usn, maxAgeSeconds = null)
+            }
+            assertEquals(300, registry.deviceSet.value.size)
+
+            registry.changes.test {
+                registry.reset(DeviceChange.Removed.Reason.Cleared)
+                val removedUsns =
+                    buildList {
+                        repeat(300) {
+                            val change = awaitItem()
+                            assertTrue(change is DeviceChange.Removed)
+                            assertEquals(DeviceChange.Removed.Reason.Cleared, change.reason)
+                            add(change.device.usn)
+                        }
+                    }
+                assertEquals(expectedUsns, removedUsns)
+                cancelAndIgnoreRemainingEvents()
+            }
             assertTrue(registry.deviceSet.value.isEmpty())
         }
 
