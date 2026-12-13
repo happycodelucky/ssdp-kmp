@@ -42,24 +42,38 @@ import kotlin.coroutines.cancellation.CancellationException
 /** Default TCP port the bridge daemon listens on (1900 is SSDP itself). */
 public const val DEFAULT_BRIDGE_PORT: Int = 1901
 
-/** Host loopback address: Android emulator's `10.0.2.2` reaches host `127.0.0.1` without exposing a LAN relay. */
-private const val BRIDGE_BIND_HOST = "127.0.0.1"
+/**
+ * Default host address the bridge daemon binds to (`127.0.0.1`).
+ *
+ * The Android emulator reaches host `127.0.0.1` via `10.0.2.2` without exposing
+ * a multicast relay to the LAN. Pass `"0.0.0.0"` (or a specific host LAN
+ * address) as `bindHost` when bridging to Genymotion (`10.0.3.2`), a physical
+ * device, or another host.
+ */
+public const val DEFAULT_BRIDGE_BIND_HOST: String = "127.0.0.1"
 
 /**
- * Start the bridge daemon and block forever, accepting emulator clients on
- * [port] (bound to `127.0.0.1`). One supervised coroutine per client; each gets
- * its own real multicast socket so a disconnect or open failure tears down only
- * that client.
+ * Start the bridge daemon and block forever, accepting bridge clients on
+ * [bindHost]:[port]. One supervised coroutine per client; each gets its own
+ * real multicast socket so a disconnect or open failure tears down only that
+ * client.
  *
  * @param port TCP port to listen on (default [DEFAULT_BRIDGE_PORT]).
  * @param bindInterface optional host interface hint for the real multicast
  *   socket (multi-homed hosts) — forwarded to [openMulticastSocket].
+ * @param bindHost host address to bind the TCP server to (default
+ *   [DEFAULT_BRIDGE_BIND_HOST], loopback-only). Pass `"0.0.0.0"` or a specific
+ *   LAN interface address when bridging to Genymotion or remote devices.
  */
-public fun runSsdpBridgeDaemon(port: Int = DEFAULT_BRIDGE_PORT, bindInterface: String? = null): Unit =
+public fun runSsdpBridgeDaemon(
+    port: Int = DEFAULT_BRIDGE_PORT,
+    bindInterface: String? = null,
+    bindHost: String = DEFAULT_BRIDGE_BIND_HOST,
+): Unit =
     runBlocking {
         val selector = SelectorManager(Dispatchers.IO)
-        val server = aSocket(selector).tcp().bind(hostname = BRIDGE_BIND_HOST, port = port)
-        println("ssdp-bridge: listening on $BRIDGE_BIND_HOST:$port (multicast iface: ${bindInterface ?: "default"})")
+        val server = aSocket(selector).tcp().bind(hostname = bindHost, port = port)
+        println("ssdp-bridge: listening on $bindHost:$port (multicast iface: ${bindInterface ?: "default"})")
         try {
             supervisorScope {
                 while (true) {

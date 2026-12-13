@@ -29,6 +29,7 @@ import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.readByteArray
 import io.ktor.utils.io.writeByteArray
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 
 /**
  * A full-duplex byte stream to the bridge daemon. Reads and writes are
@@ -66,12 +67,15 @@ internal fun interface Connect {
  * Production [Connect]: a ktor-network TCP client. ktor 3.x byte channels are
  * backed by kotlinx-io and `readByteArray(n)` suspends until exactly `n` bytes
  * arrive (or throws at EOF), which is exactly the [DuplexConnection.readFully]
- * contract. One [SelectorManager] per connection on [Dispatchers.Default]
- * (Dispatchers.IO is unavailable on Kotlin/Native — LESSONS B-004).
+ * contract.
+ *
+ * @param dispatcher dispatcher for ktor's [SelectorManager]; platform callers
+ *   pass `Dispatchers.IO` so the NIO selector never parks `Dispatchers.Default`
+ *   threads, without adding another `expect`/`actual` seam (CLAUDE.md §4).
  */
-internal val ktorTcpConnect: Connect =
+internal fun ktorTcpConnect(dispatcher: CoroutineDispatcher = Dispatchers.Default): Connect =
     Connect { host, port ->
-        val selector = SelectorManager(ioDispatcher)
+        val selector = SelectorManager(dispatcher)
         var socket: io.ktor.network.sockets.Socket? = null
         try {
             val connected = aSocket(selector).tcp().connect(host, port)
@@ -97,6 +101,3 @@ internal val ktorTcpConnect: Connect =
             throw e
         }
     }
-
-/** Platform IO dispatcher so ktor's NIO selector never parks `Dispatchers.Default` threads. */
-internal expect val ioDispatcher: CoroutineDispatcher

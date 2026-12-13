@@ -14,6 +14,7 @@ package com.happycodelucky.ssdp.bridge
 import com.happycodelucky.ssdp.internal.FakeMulticastSocket
 import com.happycodelucky.ssdp.internal.bridge.BridgeMulticastSocket
 import com.happycodelucky.ssdp.internal.bridge.DuplexConnection
+import com.happycodelucky.ssdp.internal.bridge.ktorTcpConnect
 import io.ktor.network.selector.SelectorManager
 import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.network.sockets.aSocket
@@ -67,7 +68,13 @@ class BridgeEndToEndTcpTest {
             }
 
             // Real client socket over loopback TCP.
-            val socket = BridgeMulticastSocket(host = "127.0.0.1", port = port, parentScope = clientScope)
+            val socket =
+                BridgeMulticastSocket(
+                    host = "127.0.0.1",
+                    port = port,
+                    connect = ktorTcpConnect(Dispatchers.IO),
+                    parentScope = clientScope,
+                )
             try {
                 // 1) Client → daemon: an M-SEARCH must arrive at the transport.
                 val mSearch = "M-SEARCH * HTTP/1.1\r\nST: ssdp:all\r\n\r\n".encodeToByteArray()

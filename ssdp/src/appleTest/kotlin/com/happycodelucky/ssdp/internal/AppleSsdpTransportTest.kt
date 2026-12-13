@@ -98,11 +98,22 @@ class AppleSsdpTransportTest {
     fun closeEndsTheBlockingReceiveLoop() =
         runBlocking {
             val search = openAppleSearchSocket()
-            delay(SETTLE_MILLIS) // let the loop park in recvfrom
+            delay(SETTLE_MILLIS) // let the loop park in poll()
             search.close()
-            // recvfrom ignores coroutine cancellation; only closing the fd ends it.
+            // poll() unblocks immediately via the self-pipe, then releaseFd() closes the fds.
             withTimeout(CLOSE_TIMEOUT_MILLIS) { search.receiveJob.join() }
             assertTrue(search.receiveJob.isCompleted)
+        }
+
+    @Test
+    fun rapidOpenAndCloseCompletesCleanly() =
+        runBlocking {
+            repeat(16) {
+                val search = openAppleSearchSocket()
+                search.close()
+                withTimeout(CLOSE_TIMEOUT_MILLIS) { search.receiveJob.join() }
+                assertTrue(search.receiveJob.isCompleted)
+            }
         }
 
     @Test

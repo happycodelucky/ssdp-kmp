@@ -44,12 +44,15 @@ import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 internal class BridgeMulticastSocket(
     private val host: String,
     private val port: Int,
-    private val connect: Connect = ktorTcpConnect,
+    private val connect: Connect = ktorTcpConnect(),
     parentScope: CoroutineScope? = null,
+    private val timeSource: TimeSource = TimeSource.Monotonic,
 ) : MulticastSocket {
     // The socket's own scope. A child of `parentScope` when one is given (tests
     // pass backgroundScope so the perpetual connection loop is torn down with the
@@ -96,8 +99,10 @@ internal class BridgeMulticastSocket(
 
     /**
      * Connect → pump both directions → on drop, backoff and reconnect. Runs for
-     * the life of the socket (until [close] cancels the scope). The first
-     * successful frame read resets the backoff.
+     * the life of the socket (until [close] cancels the scope). Backoff resets
+     * once a valid frame is read or the connection stayed up for at least
+     * [HEALTHY_CONNECTION_DURATION] (so an idle healthy connection recovers
+     * quickly after a daemon restart).
      *
      * Logging is de-duped to one line per outage: the first failed connect of a
      * disconnected stretch warns (the daemon is probably not running), the retry
@@ -115,11 +120,7 @@ internal class BridgeMulticastSocket(
                     ssdpLog.i { "SSDP bridge connected to $host:$port" }
                     loggedOutage = false
                 }
-                try {
-                    pump(conn, onFrameRead = { backoff = INITIAL_BACKOFF })
-                } finally {
-                    conn.close()
-                }
+                pumpConnection(conn, onHealthy = { backoff = INITIAL_BACKOFF })
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
@@ -138,6 +139,17 @@ internal class BridgeMulticastSocket(
             if (!scope.isActive) break
             delay(backoff)
             backoff = (backoff * 2).coerceAtMost(MAX_BACKOFF)
+        }
+    }
+
+    /** Pump [conn] until it closes or fails, invoking [onHealthy] on a valid frame or sustained uptime. */
+    private suspend fun pumpConnection(conn: DuplexConnection, onHealthy: () -> Unit) {
+        val connectedAt = timeSource.markNow()
+        try {
+            pump(conn, onFrameRead = onHealthy)
+        } finally {
+            if (connectedAt.elapsedNow() >= HEALTHY_CONNECTION_DURATION) onHealthy()
+            conn.close()
         }
     }
 
@@ -171,5 +183,6 @@ internal class BridgeMulticastSocket(
     private companion object {
         val INITIAL_BACKOFF: Duration = 200.milliseconds
         val MAX_BACKOFF: Duration = 5_000.milliseconds
+        val HEALTHY_CONNECTION_DURATION: Duration = 5.seconds
     }
 }
