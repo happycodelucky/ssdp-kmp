@@ -74,11 +74,11 @@ import kotlin.native.ObjCName
  */
 @OptIn(ExperimentalObjCName::class)
 @ObjCName(name = "SsdpTestingFakeSsdpClient", swiftName = "FakeSsdpClient")
-// This test double necessarily mirrors the full SsdpClient surface (every
-// interface method) plus its scripting/assertion helpers, so its function count
-// tracks the interface and only grows. TooManyFunctions doesn't apply to a fake.
 @Suppress("TooManyFunctions")
 public class FakeSsdpClient : SsdpClient {
+    // @Suppress("TooManyFunctions"): this test double necessarily mirrors the full
+    // SsdpClient surface (every interface method) plus its scripting/assertion
+    // helpers, so its function count tracks the interface and only grows.
     private val _devices = MutableStateFlow<Map<String, DiscoveredDevice>>(emptyMap())
     override val devices: StateFlow<Map<String, DiscoveredDevice>> = _devices.asStateFlow()
 
