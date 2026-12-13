@@ -3,7 +3,7 @@
  *
  * Self-contained: no Context or platform handle needed (unlike Android). Opens
  * the POSIX multicast socket and wires the shared SsdpClientImpl. From Swift via
- * SKIE this reads as `SsdpClient()` / `SsdpClient(bindInterface:)`.
+ * SKIE this reads as `SsdpClient()` / `SsdpClient(options:)`.
  */
 package com.happycodelucky.ssdp
 
@@ -16,9 +16,9 @@ import kotlin.time.Clock
 import kotlin.time.TimeSource
 
 @Throws(SsdpError::class)
-public actual fun SsdpClient(bindInterface: String?): SsdpClient =
+public actual fun SsdpClient(options: SsdpClientOptions): SsdpClient =
     SsdpClientImpl(
-        socketFactory = { openMulticastSocket(bindInterface) },
+        socketFactory = { openMulticastSocket(options.bindInterface) },
         parentScope = newClientScope(),
         clock = Clock.System,
         timeSource = TimeSource.Monotonic,

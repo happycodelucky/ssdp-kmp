@@ -62,5 +62,5 @@ A Gradle subproject (`:androidApp`) using Jetpack Compose. Depends on `:ssdp`
 directly. The library manifest contributes the multicast permissions; the app
 adds `NEARBY_WIFI_DEVICES` (Android 13+). Constructs its client with
 `SsdpClient.bridgeAware()` (zero-arg; `useBridge` defaults to
-`isSsdpBridgeNeeded()`) — no Context threading (the library captures it via
-`SsdpInitializer` at startup) and no hand-rolled emulator check.
+`isSsdpBridgeNeeded()`) — no Context threading (supplied via `AppContext`
+from `com.happycodelucky.appcontext:appcontext`) and no hand-rolled emulator check.

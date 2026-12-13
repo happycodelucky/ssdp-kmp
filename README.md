@@ -175,7 +175,7 @@ enums via SKIE:
 ```swift
 import SsdpKit
 
-let client = try SsdpClient(bindInterface: nil)
+let client = try SsdpClient()
 let search = try await client.search(targets: [SearchTargetAll.shared], maxWaitSeconds: 1, timeout: nil)
 defer { search.close() } // a SearchSession; ends only this search
 
@@ -243,7 +243,7 @@ A sandboxed app needs **both** `com.apple.security.network.client` (outbound) **
 
 ### Android
 
-The library manifest contributes `INTERNET` / `ACCESS_WIFI_STATE` / `CHANGE_WIFI_MULTICAST_STATE`. Use `SsdpClient()` — the library captures the application `Context` at startup (an androidx.startup `SsdpInitializer`) and holds a `WifiManager.MulticastLock` for you, so no `Context` argument is needed. Without the lock Android drops inbound multicast. If your app disables androidx.startup's `InitializationProvider`, use `SsdpClient(context)`: a plain `SsdpClient()` then opens without the lock and logs a warning saying so. Apps on Android 13+ also declare `NEARBY_WIFI_DEVICES`.
+The library manifest contributes `INTERNET` / `ACCESS_WIFI_STATE` / `CHANGE_WIFI_MULTICAST_STATE`. Use `SsdpClient()` — it reads the shared application `Context` from `com.happycodelucky.appcontext:appcontext` (`AppContext`) and holds a `WifiManager.MulticastLock` for you, so no `Context` argument is needed. Without the lock Android drops inbound multicast. If your app disables androidx.startup's `InitializationProvider`, call `AppContext.install(context)` once in `Application.onCreate()` or use `SsdpClient(context)` directly (a plain `SsdpClient()` without an initialized `AppContext` opens without the lock and logs a warning). Apps on Android 13+ also declare `NEARBY_WIFI_DEVICES`.
 
 #### Android emulators
 
@@ -277,8 +277,8 @@ streams every reply/NOTIFY it sees back.
 
 Plain `MulticastSocket`. Like every platform, the client listens and searches on
 each up, multicast-capable IPv4 interface (Wi-Fi, Ethernet, a VM bridge), skipping
-loopback and VPN tunnels. Pass `bindInterface` (`"en0"` or an IPv4 address) to
-limit discovery to one.
+loopback and VPN tunnels. Pass `SsdpClientOptions(bindInterface = "en0")` (or
+an IPv4 address) to limit discovery to one.
 
 
 

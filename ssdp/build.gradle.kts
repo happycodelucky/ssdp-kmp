@@ -81,12 +81,11 @@ kotlin {
 
         androidMain.dependencies {
             implementation(libs.kotlinx.coroutines.android)
-            // androidx.startup hosts the bundled SsdpInitializer, which captures
-            // the application Context at process startup so the Android
-            // SsdpClient() factory needs no Context argument. `api`:
-            // the public SsdpInitializer implements androidx.startup's
-            // Initializer, so that supertype is part of the Android API.
-            api(libs.androidx.startup.runtime)
+            // Shared Android application Context holder — powers the
+            // Context-free `SsdpClient()` and `SsdpClient.bridgeAware()`
+            // factories via a single process-wide startup initializer instead
+            // of a per-library Initializer.
+            implementation(libs.appcontext)
         }
 
         // androidHostTest source set is created by the convention plugin's
@@ -97,6 +96,7 @@ kotlin {
             implementation(libs.kotlinx.coroutines.test)
             implementation(libs.turbine)
             implementation(libs.ktor.client.mock)
+            implementation(libs.appcontext.testing)
         }
 
         jvmTest.dependencies {

@@ -10,8 +10,8 @@
  * `useBridge` defaults to the library's `isSsdpBridgeNeeded()`, so on a physical
  * device that's a normal multicast client; on an EMULATOR — which can't receive
  * inbound UDP multicast — it tunnels over TCP to a host-side bridge daemon (start
- * it first: `mise run app:bridge`). The library captures the application Context
- * at startup (SsdpInitializer), so no Context is threaded here, and emulator
+ * it first: `mise run app:bridge`). The library reads the shared application
+ * Context from `AppContext`, so no Context is threaded here, and emulator
  * detection lives in the library.
  */
 package com.happycodelucky.ssdp.example.android

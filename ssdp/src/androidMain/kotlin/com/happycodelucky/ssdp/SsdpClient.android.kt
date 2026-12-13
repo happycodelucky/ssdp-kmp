@@ -2,11 +2,12 @@
  * ssdp-kmp — Android SsdpClient factories.
  *
  * Four entry points, all type-named:
- *   - SsdpClient(bindInterface) — the commonMain expect actual. Holds a
- *     WifiManager.MulticastLock taken from the application Context SsdpInitializer
- *     captured at startup, so no Context argument is needed.
- *   - SsdpClient(context, bindInterface) — the same client with an explicit
- *     Context, for apps that disable androidx.startup's InitializationProvider.
+ *   - SsdpClient(options) — the commonMain expect actual. Holds a
+ *     WifiManager.MulticastLock taken from `AppContext.contextOrNull`
+ *     (`com.happycodelucky.appcontext:appcontext`), so no Context argument is
+ *     needed.
+ *   - SsdpClient(context, options) — the same client with an explicit
+ *     Context, for custom Context wiring or apps that disable androidx.startup.
  *   - SsdpClient.bridgeAware(useBridge, host, port) — bridges on an emulator,
  *     multicast elsewhere; `useBridge` defaults to isSsdpBridgeNeeded().
  *   - SsdpClient.bridged(host, port) — always tunnels SSDP over TCP to a
@@ -35,31 +36,33 @@ private const val DEFAULT_BRIDGE_PORT = 1901
  * Create an [SsdpClient] on Android from an explicit [context], holding a
  * `WifiManager.MulticastLock` for reliable inbound discovery.
  *
- * `SsdpClient()` builds the same client from the application Context the library
- * captures at startup; use this overload when your app disables androidx.startup's
- * `InitializationProvider`. Like `SsdpClient()`, it logs a warning when the device
- * looks like an emulator, where discovery hears nothing (use [bridgeAware] there).
+ * `SsdpClient()` builds the same client from the shared application Context in
+ * `AppContext` (`com.happycodelucky.appcontext:appcontext`); use this overload
+ * when you want to supply a specific [Context] or when your app disables
+ * androidx.startup's `InitializationProvider`. Like `SsdpClient()`, it logs a
+ * warning when the device looks like an emulator, where discovery hears nothing
+ * (use [bridgeAware] there).
  *
  * @param context any Context (the application Context is used internally) — the
  *   `WifiManager.MulticastLock` source.
- * @param bindInterface limits discovery to one interface, by name or IPv4
- *   address; `null` uses every multicast-capable IPv4 interface (see the common
- *   `SsdpClient(bindInterface)`).
+ * @param options client configuration, including optional
+ *   [SsdpClientOptions.bindInterface].
  * @throws SsdpError if the multicast group cannot be joined.
  */
 @Throws(SsdpError::class)
-public fun SsdpClient(context: Context, bindInterface: String? = null): SsdpClient =
-    androidSsdpClient(AndroidTransport.Multicast(bindInterface = bindInterface, lockContext = context.applicationContext))
+public fun SsdpClient(context: Context, options: SsdpClientOptions = SsdpClientOptions()): SsdpClient =
+    androidSsdpClient(AndroidTransport.Multicast(bindInterface = options.bindInterface, lockContext = context.applicationContext))
 
 /**
- * Android: holds a `WifiManager.MulticastLock` taken from the application Context
- * the library captures at startup (`SsdpInitializer`, via androidx.startup), and
- * logs a warning when the device looks like an emulator (use [bridgeAware] there).
- * If startup capture is disabled, the client opens without a lock — inbound
- * multicast may then be dropped — and logs a warning naming `SsdpClient(context)`.
+ * Android: holds a `WifiManager.MulticastLock` taken from the shared
+ * application Context in `AppContext` (`com.happycodelucky.appcontext:appcontext`),
+ * and logs a warning when the device looks like an emulator (use [bridgeAware]
+ * there). If `AppContext` is not initialized, the client opens without a lock —
+ * inbound multicast may then be dropped — and logs a warning naming
+ * `AppContext.install(context)` and `SsdpClient(context)`.
  */
 @Throws(SsdpError::class)
-public actual fun SsdpClient(bindInterface: String?): SsdpClient = androidSsdpClient(contextFreeMulticast(bindInterface))
+public actual fun SsdpClient(options: SsdpClientOptions): SsdpClient = androidSsdpClient(contextFreeMulticast(options.bindInterface))
 
 /**
  * Create an [SsdpClient] that bridges on an Android emulator and uses normal

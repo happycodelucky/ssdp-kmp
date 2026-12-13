@@ -10,6 +10,7 @@
 package com.happycodelucky.ssdp.internal
 
 import android.content.Context
+import com.happycodelucky.appcontext.AppContext
 import com.happycodelucky.reachable.Reachability
 import com.happycodelucky.ssdp.SsdpClient
 import com.happycodelucky.ssdp.SsdpError
@@ -26,9 +27,9 @@ private const val EMULATOR_WARNING =
         "with the host bridge daemon (`mise run app:bridge`)."
 
 private const val NO_CONTEXT_WARNING =
-    "No application Context was captured at startup (the SsdpInitializer androidx.startup entry is " +
-        "disabled), so this client holds no WifiManager.MulticastLock and Android may drop inbound " +
-        "multicast. Construct the client with SsdpClient(context) instead."
+    "No application Context was captured at startup (AppContext is not initialized; androidx.startup may be " +
+        "disabled), so this client holds no WifiManager.MulticastLock and Android may drop inbound multicast. " +
+        "Call AppContext.install(context) in Application.onCreate() or construct the client with SsdpClient(context)."
 
 /** The transport an Android [SsdpClient] opens. */
 internal sealed interface AndroidTransport {
@@ -47,13 +48,13 @@ internal sealed interface AndroidTransport {
 
 /**
  * The multicast transport for the Context-free `SsdpClient(bindInterface)`: locked
- * by the Context [SsdpInitializer] captured, or lock-less with a warning naming
+ * by the Context `AppContext` captured, or lock-less with a warning naming
  * `SsdpClient(context)` when startup capture was disabled.
  *
  * @param captured the startup-captured Context; a parameter only so tests can
  *   model a disabled initializer.
  */
-internal fun contextFreeMulticast(bindInterface: String?, captured: Context? = capturedApplicationContext): AndroidTransport.Multicast {
+internal fun contextFreeMulticast(bindInterface: String?, captured: Context? = AppContext.contextOrNull): AndroidTransport.Multicast {
     if (captured == null) ssdpLog.w { NO_CONTEXT_WARNING }
     return AndroidTransport.Multicast(bindInterface = bindInterface, lockContext = captured)
 }
@@ -69,7 +70,7 @@ internal fun bridgeAwareTransport(
     useBridge: Boolean,
     host: String,
     port: Int,
-    captured: Context? = capturedApplicationContext,
+    captured: Context? = AppContext.contextOrNull,
 ): AndroidTransport =
     if (useBridge) {
         AndroidTransport.Bridge(host = host, port = port)

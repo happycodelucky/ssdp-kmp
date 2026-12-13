@@ -23,6 +23,7 @@ package com.happycodelucky.ssdp.internal
 
 import android.content.Context
 import android.net.wifi.WifiManager
+import com.happycodelucky.appcontext.AppContext
 import com.happycodelucky.ssdp.SsdpError
 import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.locks.SynchronizedObject
@@ -247,6 +248,6 @@ private fun selectAndroidInterfaces(bindInterface: String?): List<NetworkInterfa
 
 // The Context-less expect actual. The factories don't use it (they open through
 // AndroidTransport, which also warns when no Context was captured), but it takes
-// the multicast lock from the startup-captured Context all the same.
+// the multicast lock from `AppContext.contextOrNull` all the same.
 internal actual fun openMulticastSocket(bindInterface: String?): MulticastSocket =
-    openAndroidMulticastSocket(bindInterface, context = capturedApplicationContext)
+    openAndroidMulticastSocket(bindInterface, context = AppContext.contextOrNull)

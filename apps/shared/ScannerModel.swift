@@ -44,7 +44,7 @@ final class ScannerModel: ObservableObject {
         // SKIE bridges the @Throws factory as a Swift throwing function (the
         // multicast join can fail — e.g. a missing entitlement on iOS); we
         // crash early in the sample if discovery can't start.
-        client = try! SsdpClient(bindInterface: nil)
+        client = try! SsdpClient()
         observe()
     }
 

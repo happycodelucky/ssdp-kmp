@@ -102,13 +102,12 @@ kermit = "2.1.0"
 # and uses Kermit). Verified on Maven Central 2026-07-01.
 slf4j = "2.0.18"
 
-# --- Android startup --------------------------------------------------------
-# androidx.startup — hosts the bundled `SsdpInitializer` that captures the
-# application Context during the ContentProvider startup pass (before
-# Application.onCreate), so the Android `SsdpClient()` factory needs no
-# Context argument to hold its multicast lock. Same version reachable pins. Consumed only in :ssdp's
-# androidMain. Verified on Maven Central 2026-06-28.
-androidx-startup = "1.2.0"
+# --- Android application Context --------------------------------------------
+# appcontext — shared Android application Context holder backed by a single
+# process-wide androidx.startup initializer (`AppContextInitializer`), so the
+# Android `SsdpClient()` factory acquires a MulticastLock without a Context
+# argument and without shipping a per-library startup initializer.
+appcontext = "0.1.0"
 
 # --- Reachable (sibling library) --------------------------------------------
 # `reachable` supplies the network-change *signal* (Reachability.status) that
@@ -189,10 +188,9 @@ kermit = { module = "co.touchlab:kermit", version.ref = "kermit" }
 # slf4j-api dependency (see the `slf4j` version note). NOT for :ssdp.
 slf4j-simple = { module = "org.slf4j:slf4j-simple", version.ref = "slf4j" }
 
-# --- Android startup --------------------------------------------------------
-# androidx.startup runtime — consumed in :ssdp's androidMain to host the bundled
-# `SsdpInitializer` (captures the application Context). See `androidx-startup`.
-androidx-startup-runtime = { module = "androidx.startup:startup-runtime", version.ref = "androidx-startup" }
+# --- Android application Context --------------------------------------------
+appcontext = { module = "com.happycodelucky.appcontext:appcontext", version.ref = "appcontext" }
+appcontext-testing = { module = "com.happycodelucky.appcontext:appcontext-testing", version.ref = "appcontext" }
 
 # --- Reachable --------------------------------------------------------------
 reachable = { module = "com.happycodelucky.reachable:reachable", version.ref = "reachable" }
