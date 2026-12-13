@@ -89,6 +89,17 @@ public class FakeSsdpClient : SsdpClient {
     // Single-threaded test usage, so a plain list suffices (no lock).
     private val listeners = mutableListOf<SsdpDeviceListener>()
 
+    /**
+     * Non-assertion exceptions thrown by registered [SsdpDeviceListener]s during
+     * [emitFound] / [emitUpdated] / [emitRemoved] / [clearDevices], in order.
+     *
+     * Mirrors the real client's listener isolation (one throwing listener does
+     * not prevent subsequent listeners from running) while keeping unexpected
+     * failures observable in tests. [AssertionError]s propagate immediately so
+     * failing assertions inside a listener are never masked.
+     */
+    public val listenerErrors: MutableList<Throwable> = mutableListOf()
+
     private val _searchCallCount = atomic(0)
     private val _stopSearchCallCount = atomic(0)
     private val _clearDevicesCallCount = atomic(0)
@@ -205,6 +216,7 @@ public class FakeSsdpClient : SsdpClient {
     @ObjCName("emitRemoved")
     public suspend fun emitRemoved(device: DiscoveredDevice, reason: DeviceChange.Removed.Reason) {
         _devices.value = _devices.value - device.usn
+        cachedDescriptions.remove(device.usn)
         val change = DeviceChange.Removed(device, reason)
         _changes.emit(change)
         notifyListeners(change)
@@ -255,6 +267,7 @@ public class FakeSsdpClient : SsdpClient {
         _clearDevicesCallCount.incrementAndGet()
         val evicted = _devices.value.values.toList()
         _devices.value = emptyMap()
+        cachedDescriptions.clear()
         evicted.forEach { device ->
             val change = DeviceChange.Removed(device, DeviceChange.Removed.Reason.Cleared)
             _changes.emit(change)
@@ -274,10 +287,16 @@ public class FakeSsdpClient : SsdpClient {
     /** Mirror [change] to registered listeners, matching the real client's fan-out. */
     private fun notifyListeners(change: DeviceChange) {
         listeners.toList().forEach { listener ->
-            when (change) {
-                is DeviceChange.Found -> listener.onFound(change.device)
-                is DeviceChange.Updated -> listener.onUpdated(change.device)
-                is DeviceChange.Removed -> listener.onRemoved(change.device, change.reason)
+            try {
+                when (change) {
+                    is DeviceChange.Found -> listener.onFound(change.device)
+                    is DeviceChange.Updated -> listener.onUpdated(change.device)
+                    is DeviceChange.Removed -> listener.onRemoved(change.device, change.reason)
+                }
+            } catch (e: AssertionError) {
+                throw e
+            } catch (e: Throwable) {
+                listenerErrors.add(e)
             }
         }
     }

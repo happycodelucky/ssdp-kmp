@@ -15,9 +15,16 @@ import kotlin.time.Instant
 /**
  * A device or service currently believed to be present on the network.
  *
- * Identity is [usn] (Unique Service Name) — the registry keys its map by USN,
- * so re-announcements and M-SEARCH responses for the same `usn` update one
- * record rather than creating duplicates.
+ * The registry keys its map by [usn] (Unique Service Name), so re-announcements
+ * and M-SEARCH responses for the same `usn` update one record rather than
+ * creating duplicates.
+ *
+ * Equality ([equals] / [hashCode]) compares the announced identity and metadata
+ * fields ([usn], [target], [location], [server], [cacheControl], [bootId],
+ * [configId], [otherHeaders]) and deliberately excludes the lifecycle
+ * timestamps ([firstSeen], [lastSeen], [expiresAt]). That way pure refresh
+ * announcements conflate on [SsdpClient.devices] instead of triggering
+ * unnecessary downstream UI updates, while metadata updates still emit.
  *
  * @property usn `USN` — the stable unique identity. The registry key.
  * @property target The `ST`/`NT` this device announced under
@@ -67,9 +74,30 @@ public class DiscoveredDevice(
     public val address: String?
         get() = location?.let { UpnpUrl.host(it) }
 
-    override fun equals(other: Any?): Boolean = other is DiscoveredDevice && other.usn == usn
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is DiscoveredDevice) return false
+        return usn == other.usn &&
+            target == other.target &&
+            location == other.location &&
+            server == other.server &&
+            cacheControl == other.cacheControl &&
+            bootId == other.bootId &&
+            configId == other.configId &&
+            otherHeaders == other.otherHeaders
+    }
 
-    override fun hashCode(): Int = usn.hashCode()
+    override fun hashCode(): Int {
+        var result = usn.hashCode()
+        result = 31 * result + target.hashCode()
+        result = 31 * result + (location?.hashCode() ?: 0)
+        result = 31 * result + (server?.hashCode() ?: 0)
+        result = 31 * result + (cacheControl?.hashCode() ?: 0)
+        result = 31 * result + (bootId ?: 0)
+        result = 31 * result + (configId ?: 0)
+        result = 31 * result + otherHeaders.hashCode()
+        return result
+    }
 
     override fun toString(): String = "DiscoveredDevice(usn=$usn, target=${target.rawValue}, location=$location)"
 }

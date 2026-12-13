@@ -18,25 +18,13 @@ internal fun jvmLocalSubnetKey(): String? =
     runCatching {
         NetworkInterface
             .getNetworkInterfaces()
-            .toList()
+            ?.toList()
+            .orEmpty()
             .asSequence()
-            .filter { it.isUp && !it.isLoopback && it.supportsMulticast() }
+            .filter { it.isUp && !it.isLoopback && !it.isPointToPoint && it.supportsMulticast() }
             .flatMap { nif -> nif.interfaceAddresses.asSequence() }
-            .firstOrNull { it.address is Inet4Address }
-            ?.let { ia ->
-                val addr = ia.address as Inet4Address
-                val prefix = ia.networkPrefixLength.toInt()
-                "${networkAddress(addr.address, prefix)}/$prefix"
-            }
+            .mapNotNull { ia ->
+                val addr = ia.address as? Inet4Address ?: return@mapNotNull null
+                formatIpv4Subnet(addr.address, ia.networkPrefixLength.toInt())
+            }.firstOrNull()
     }.getOrNull()
-
-/** Mask an IPv4 address (4 bytes) to its network address string for the prefix. */
-private fun networkAddress(addr: ByteArray, prefix: Int): String {
-    val masked = ByteArray(4)
-    for (i in 0 until 4) {
-        val bitsInByte = (prefix - i * 8).coerceIn(0, 8)
-        val mask = if (bitsInByte == 0) 0 else (0xFF shl (8 - bitsInByte)) and 0xFF
-        masked[i] = (addr[i].toInt() and mask).toByte()
-    }
-    return masked.joinToString(".") { (it.toInt() and 0xFF).toString() }
-}

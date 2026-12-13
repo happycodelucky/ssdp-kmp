@@ -89,6 +89,7 @@ class DescriptionServiceTest {
         negativeTtl: kotlin.time.Duration = 30.seconds,
         maxParkedNetworks: Int = 4,
         parkedTtl: kotlin.time.Duration = 24.hours,
+        currentLocation: (String) -> String? = { null },
     ): DescriptionService =
         DescriptionService(
             scope = backgroundScope,
@@ -98,6 +99,7 @@ class DescriptionServiceTest {
             negativeTtl = negativeTtl,
             maxParkedNetworks = maxParkedNetworks,
             parkedTtl = parkedTtl,
+            currentLocation = currentLocation,
         )
 
     @Test
@@ -547,5 +549,188 @@ class DescriptionServiceTest {
             gate.complete(Unit)
             pending.await().assertSuccess() // its caller still gets a result…
             assertEquals(null, service.cachedDescription(device().usn)) // …but it isn't cached here.
+        }
+
+    @Test
+    fun detachedFetchCompletingFirstDoesNotStealNewerFetchesSlotOrPoisonCache() =
+        runTest {
+            val gateOld = CompletableDeferred<Unit>()
+            val gateNew = CompletableDeferred<Unit>()
+            val call = atomic(0)
+            val engine =
+                MockEngine {
+                    val n = call.incrementAndGet()
+                    if (n == 1) {
+                        gateOld.await()
+                        respond(
+                            content = ByteReadChannel(DescriptionFixtures.SONOS_ZONEPLAYER),
+                            status = HttpStatusCode.OK,
+                            headers = headersOf("Content-Type", "text/xml"),
+                        )
+                    } else {
+                        gateNew.await()
+                        respond(
+                            content = ByteReadChannel(DescriptionFixtures.EERO_IGD),
+                            status = HttpStatusCode.OK,
+                            headers = headersOf("Content-Type", "text/xml"),
+                        )
+                    }
+                }
+            val service = newService(HttpClient(engine))
+
+            // Fetch A starts on home, then network switches to cafe (detaching A),
+            // then fetch B starts on cafe for the same USN.
+            val fetchA = async { service.describe(device()) }
+            runCurrent()
+            service.switchNetwork(home, cafe)
+            val fetchB = async { service.describe(device()) }
+            runCurrent()
+
+            // Detached fetch A finishes FIRST — must NOT steal B's slot or cache home's XML on cafe.
+            gateOld.complete(Unit)
+            assertEquals(
+                "Sonos Arc Ultra",
+                fetchA
+                    .await()
+                    .assertSuccess()
+                    .device.modelName,
+            )
+            assertEquals(null, service.cachedDescription(device().usn))
+
+            // Now fetch B finishes — its fresh cafe XML MUST be cached.
+            gateNew.complete(Unit)
+            assertEquals(
+                "eero Pro 6",
+                fetchB
+                    .await()
+                    .assertSuccess()
+                    .device.modelName,
+            )
+            assertEquals("eero Pro 6", service.cachedDescription(device().usn)?.device?.modelName)
+        }
+
+    @Test
+    fun describeAtNewLocationDoesNotCoalesceOntoInFlightFetchForOldLocation() =
+        runTest {
+            val gateOld = CompletableDeferred<Unit>()
+            val gateNew = CompletableDeferred<Unit>()
+            val oldUrl = sonosUrl
+            val newUrl = "http://192.168.4.99:1400/xml/device_description.xml"
+            val engine =
+                MockEngine { request ->
+                    if (request.url.toString() == oldUrl) {
+                        gateOld.await()
+                        respond(
+                            content = ByteReadChannel(DescriptionFixtures.SONOS_ZONEPLAYER),
+                            status = HttpStatusCode.OK,
+                            headers = headersOf("Content-Type", "text/xml"),
+                        )
+                    } else {
+                        gateNew.await()
+                        respond(
+                            content = ByteReadChannel(DescriptionFixtures.EERO_IGD),
+                            status = HttpStatusCode.OK,
+                            headers = headersOf("Content-Type", "text/xml"),
+                        )
+                    }
+                }
+            val service = newService(HttpClient(engine))
+
+            val oldFetch = async { service.describe(device(location = oldUrl)) }
+            runCurrent()
+            val newFetch = async { service.describe(device(location = newUrl)) }
+            runCurrent()
+
+            gateOld.complete(Unit)
+            assertEquals(
+                "Sonos Arc Ultra",
+                oldFetch
+                    .await()
+                    .assertSuccess()
+                    .device.modelName,
+            )
+            assertEquals(null, service.cachedDescription(device().usn))
+
+            gateNew.complete(Unit)
+            assertEquals(
+                "eero Pro 6",
+                newFetch
+                    .await()
+                    .assertSuccess()
+                    .device.modelName,
+            )
+            assertEquals(newUrl, service.cachedDescription(device().usn)?.sourceUrl)
+        }
+
+    @Test
+    fun failedRefreshAtNewLocationDropsStalePreviousSuccess() =
+        runTest {
+            val newUrl = "http://192.168.4.99:1400/xml/device_description.xml"
+            val engine =
+                MockEngine { request ->
+                    if (request.url.toString() == sonosUrl) {
+                        respond(
+                            content = ByteReadChannel(DescriptionFixtures.SONOS_ZONEPLAYER),
+                            status = HttpStatusCode.OK,
+                            headers = headersOf("Content-Type", "text/xml"),
+                        )
+                    } else {
+                        respondError(HttpStatusCode.InternalServerError)
+                    }
+                }
+            val service = newService(HttpClient(engine))
+
+            service.describe(device(location = sonosUrl)).assertSuccess()
+            assertTrue(service.cachedDescription(device().usn) != null)
+
+            // Device moved to newUrl and refresh fails → stale old-location Success must not survive.
+            service.describe(device(location = newUrl), refresh = true).assertFailure<DescriptionException.FetchFailed>()
+            assertEquals(null, service.cachedDescription(device().usn))
+        }
+
+    @Test
+    fun staleSnapshotDescribeDoesNotDisplaceLiveInFlightOrCache() =
+        runTest {
+            val gateOld = CompletableDeferred<Unit>()
+            val gateNew = CompletableDeferred<Unit>()
+            val oldUrl = sonosUrl
+            val newUrl = "http://192.168.4.99:1400/xml/device_description.xml"
+            val engine =
+                MockEngine { request ->
+                    if (request.url.toString() == oldUrl) {
+                        gateOld.await()
+                        respond(
+                            content = ByteReadChannel(DescriptionFixtures.SONOS_ZONEPLAYER),
+                            status = HttpStatusCode.OK,
+                            headers = headersOf("Content-Type", "text/xml"),
+                        )
+                    } else {
+                        gateNew.await()
+                        respond(
+                            content = ByteReadChannel(DescriptionFixtures.EERO_IGD),
+                            status = HttpStatusCode.OK,
+                            headers = headersOf("Content-Type", "text/xml"),
+                        )
+                    }
+                }
+            val service = newService(HttpClient(engine), currentLocation = { newUrl })
+
+            // Live device at newUrl starts fetching first; a caller holding a
+            // stale snapshot for oldUrl calls describe concurrently.
+            val liveFetch = async { service.describe(device(location = newUrl)) }
+            runCurrent()
+            val staleFetch = async { service.describe(device(location = oldUrl)) }
+            runCurrent()
+
+            // Live fetch completes and populates the cache.
+            gateNew.complete(Unit)
+            assertEquals(newUrl, liveFetch.await().assertSuccess().sourceUrl)
+            assertEquals(newUrl, service.cachedDescription(device().usn)?.sourceUrl)
+
+            // Stale fetch completes later — caller still gets its result, but the
+            // cache stays pinned to the live location.
+            gateOld.complete(Unit)
+            assertEquals(oldUrl, staleFetch.await().assertSuccess().sourceUrl)
+            assertEquals(newUrl, service.cachedDescription(device().usn)?.sourceUrl)
         }
 }

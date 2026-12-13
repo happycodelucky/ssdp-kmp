@@ -38,3 +38,20 @@ internal data class NetworkKey(val transportTag: String, val subnet: String?) {
  * change, never in a hot loop.
  */
 internal expect fun localSubnetKey(): String?
+
+/**
+ * Mask a 4-byte IPv4 [addr] with [prefix] (`0..32`) into `network/prefix` form
+ * (e.g. `"192.168.1.0/24"`), or `null` if [addr] isn't 4 bytes or [prefix] is
+ * out of range (Android's `InterfaceAddress.networkPrefixLength` can return `-1`).
+ */
+@Suppress("MagicNumber")
+internal fun formatIpv4Subnet(addr: ByteArray, prefix: Int): String? {
+    if (addr.size != 4 || prefix !in 0..32) return null
+    val masked = ByteArray(4)
+    for (i in 0 until 4) {
+        val bitsInByte = (prefix - i * 8).coerceIn(0, 8)
+        val mask = if (bitsInByte == 0) 0 else (0xFF shl (8 - bitsInByte)) and 0xFF
+        masked[i] = (addr[i].toInt() and mask).toByte()
+    }
+    return "${masked.joinToString(".") { (it.toInt() and 0xFF).toString() }}/$prefix"
+}

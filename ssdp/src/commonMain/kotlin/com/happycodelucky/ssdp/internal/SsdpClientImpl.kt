@@ -26,6 +26,7 @@ import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -33,6 +34,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.TimeSource
@@ -86,6 +88,7 @@ internal class SsdpClientImpl(
             clock = clock,
             httpClient = httpClient,
             registryChanges = registry.changes,
+            currentLocation = { usn -> registry.deviceSet.value[usn]?.location },
         )
 
     override val devices: StateFlow<Map<String, DiscoveredDevice>> get() = registry.deviceSet
@@ -96,12 +99,23 @@ internal class SsdpClientImpl(
     // The transport — on every platform an SsdpSocketPair: NOTIFY on 1900,
     // M-SEARCH and its unicast replies on an ephemeral port. Opened eagerly so
     // passive NOTIFY listening is on from construction, independent of any
-    // active search.
-    private val socket: MulticastSocket = socketFactory()
+    // active search, and swapped on network change so multicast memberships and
+    // outgoing interfaces follow the active LAN.
+    private val socketLock = SynchronizedObject()
+    private var socket: MulticastSocket = openInitialSocket()
+    private var receiveJob: Job
 
     // The additive search sessions (LESSONS D-016) and their per-target
     // retransmit loops, on the client's own scope so close() cancels them.
-    private val searches = SearchSessions(scope, timeSource, send = { socket.send(it) })
+    private val searches =
+        SearchSessions(
+            scope,
+            timeSource,
+            send = { bytes ->
+                val current = synchronized(socketLock) { if (closed.value) null else socket }
+                current?.send(bytes)
+            },
+        )
 
     // Registered callback listeners (SsdpClient.addListener). A thin fan-out over
     // registry.changes — no separate emission path (CLAUDE.md §6/§12). Mutation
@@ -114,15 +128,7 @@ internal class SsdpClientImpl(
 
     init {
         // Receive loop: parse every datagram and fold it into the registry.
-        scope.launch {
-            socket.incoming.collect { datagram ->
-                when (val message = SsdpMessageParser.parse(datagram.text)) {
-                    is SsdpMessage.SearchResponse -> registry.ingestResponse(message.response)
-                    is SsdpMessage.Notify -> registry.ingestNotification(message.notification)
-                    SsdpMessage.SearchRequest, null -> Unit // ignore observed M-SEARCH and junk
-                }
-            }
-        }
+        receiveJob = launchReceiveLoop(socket).also { it.start() }
 
         // Listener fan-out: mirror the change stream to registered callbacks.
         // Same source as SsdpClient.changes (no duplicate emission); collected on
@@ -185,16 +191,16 @@ internal class SsdpClientImpl(
 
     override fun close() {
         if (!closed.compareAndSet(expect = false, update = true)) return
-        // End the search sessions first, so each handle reports inactive and no
-        // retransmit loop sends on a closing socket. Then tear down the socket so
-        // no further datagrams arrive, close the HTTP client, and cancel the
-        // client's own job (receive loop, expiry timers, description eviction
-        // collector). Cancelling `job` — not the parent scope — leaves the
-        // caller's scope (e.g. a runTest TestScope) untouched.
+        // End the search sessions and cancel the client's own job first (receive
+        // loop, expiry timers, description eviction collector — B-013), then
+        // tear down the socket and HTTP client. Cancelling `job` — not the
+        // parent scope — leaves the caller's scope (e.g. a runTest TestScope)
+        // untouched.
         searches.close()
-        runCatching { socket.close() }
-        runCatching { httpClient.close() }
         job.cancel()
+        val currentSocket = synchronized(socketLock) { socket }
+        runCatching { currentSocket.close() }
+        runCatching { httpClient.close() }
         synchronized(listenerLock) { listeners.clear() }
     }
 
@@ -220,15 +226,91 @@ internal class SsdpClientImpl(
     }
 
     /**
-     * Reset the registry — invoked by [NetworkMonitor] when the active network's
-     * identity changes from [previous] to [current]. The description cache parks
-     * the old network's descriptions (and restores the new one's) *before* the
-     * reset, so the reset's `Removed(_, NetworkChanged)` events can't race it.
+     * Re-bind the transport and reset the registry — invoked by [NetworkMonitor]
+     * when the active network's identity changes from [previous] to [current].
+     *
+     * Ordering matters:
+     * 1. [rebindSocket] opens the replacement socket, cancels and joins the old
+     *    receive loop, and closes the old socket while keeping the new receive
+     *    loop lazy — so no buffered LAN-A datagrams can be ingested after the
+     *    reset, and no LAN-B datagrams are ingested before it.
+     * 2. [DescriptionService.switchNetwork] parks the old network's descriptions
+     *    (and restores the new one's) *before* the reset so the reset's
+     *    `Removed(_, NetworkChanged)` events cannot race it.
+     * 3. [DeviceRegistry.reset] clears LAN-A devices.
+     * 4. The new receive loop starts and active searches probe immediately.
      */
     internal suspend fun onNetworkChanged(previous: NetworkKey, current: NetworkKey) {
         if (closed.value) return
+        val newReceive = rebindSocket()
+        if (closed.value) return
         descriptionService.switchNetwork(previous, current)
         registry.reset()
+        if (!closed.value) newReceive?.start()
+        searches.sendImmediate()
+    }
+
+    private fun openInitialSocket(): MulticastSocket =
+        try {
+            socketFactory()
+        } catch (e: Throwable) {
+            job.cancel()
+            runCatching { httpClient.close() }
+            throw e
+        }
+
+    private fun launchReceiveLoop(target: MulticastSocket): Job =
+        scope.launch(start = CoroutineStart.LAZY) {
+            target.incoming.collect { datagram ->
+                when (val message = SsdpMessageParser.parse(datagram.text)) {
+                    is SsdpMessage.SearchResponse -> registry.ingestResponse(message.response)
+                    is SsdpMessage.Notify -> registry.ingestNotification(message.notification)
+                    SsdpMessage.SearchRequest, null -> Unit // ignore observed M-SEARCH and junk
+                }
+            }
+        }
+
+    /**
+     * Swap in a freshly opened socket, stop and join the previous receive loop,
+     * and return the new (still-lazy) receive loop for [onNetworkChanged] to
+     * start after [DeviceRegistry.reset] completes.
+     */
+    private suspend fun rebindSocket(): Job? {
+        val replacement =
+            try {
+                socketFactory()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ssdpLog.w(e) { "Failed to re-open SSDP socket after network change; keeping previous socket" }
+                return null
+            }
+        var oldSocket: MulticastSocket? = null
+        var oldReceive: Job? = null
+        var newReceive: Job? = null
+        var closeReplacement = false
+        synchronized(socketLock) {
+            when {
+                closed.value -> {
+                    closeReplacement = replacement !== socket
+                }
+
+                replacement !== socket -> {
+                    oldSocket = socket
+                    oldReceive = receiveJob
+                    socket = replacement
+                    newReceive = launchReceiveLoop(replacement).also { receiveJob = it }
+                }
+            }
+        }
+        if (closeReplacement) {
+            runCatching { replacement.close() }
+            return null
+        }
+        oldReceive?.cancel()
+        oldSocket?.let { runCatching { it.close() } }
+        oldReceive?.join()
+        return newReceive
     }
 
     internal fun isActive(): Boolean = !closed.value && job.isActive
