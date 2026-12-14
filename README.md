@@ -78,6 +78,12 @@ a GitHub Release asset (see [`.github/PUBLISHING.md`](.github/PUBLISHING.md)).
 ```
 <!-- x-release-version-end -->
 
+### Platform requirements (before your first scan)
+
+- **iOS (entitlements & `Info.plist`):** Physical devices **require** the `com.apple.developer.networking.multicast` entitlement ([Apple request form](https://developer.apple.com/contact/request/networking-multicast)) — without it, `IP_ADD_MEMBERSHIP` fails with `SsdpError.MulticastJoinFailed`. Also add `NSLocalNetworkUsageDescription` and ATS `NSAppTransportSecurity` → `NSAllowsLocalNetworking = true` in `Info.plist` so plain-`http://` UPnP `description()` fetches succeed. *(The iOS Simulator shares the macOS network stack and skips the multicast entitlement check, so always verify entitlements on a physical device.)*
+- **macOS (App Sandbox):** Sandboxed apps need **both** `com.apple.security.network.client` and `com.apple.security.network.server` (the sandbox treats UDP `bind()` as a server op), plus `NSAllowsLocalNetworking = true` for `description()`.
+- **Android (permissions & emulators):** The library manifest contributes `INTERNET`, `ACCESS_WIFI_STATE`, and `CHANGE_WIFI_MULTICAST_STATE` and acquires a `WifiManager.MulticastLock` via `AppContext` (apps on Android 13+ should also declare `NEARBY_WIFI_DEVICES`). **Android emulators sit behind user-mode NAT and never receive inbound UDP multicast** — use `SsdpClient.bridgeAware()` with the host bridge daemon (`mise run app:bridge`) on emulators, or test on a physical device. See [Platforms & permissions](#platforms--permissions) for full details.
+
 ## Quick examples
 
 ### Kotlin
