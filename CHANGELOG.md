@@ -7,6 +7,51 @@ notes are on [GitHub Releases](https://github.com/happycodelucky/ssdp-kmp/releas
 
 <!-- changesets: the Release PR workflow inserts each new release below this line. Keep it. -->
 
+## 0.10.0 — 2026-12-14
+
+### Breaking changes
+
+#### Adopt appcontext and move bindInterface into SsdpClientOptions ([#25](https://github.com/happycodelucky/ssdp-kmp/pull/25))
+
+Replace SsdpInitializer with appcontext and move bindInterface out of the SsdpClient factory into SsdpClientOptions
+
+Two Android/factory API cleanups for `:ssdp`:
+
+- **Shared Android `AppContext`:** `:ssdp` now reads `AppContext.contextOrNull` from `com.happycodelucky.appcontext:appcontext` instead of shipping `SsdpInitializer` and an `api` dependency on `androidx.startup`. Consumers that previously initialized `SsdpInitializer` directly should use `AppContextInitializer` or `AppContext.install(context)`. The explicit `SsdpClient(context: Context, options: SsdpClientOptions = SsdpClientOptions())` factory is preserved for custom `Context` wiring.
+- **`bindInterface` moved to `SsdpClientOptions`:** Removed the top-level `bindInterface` parameter from `SsdpClient(...)` and `SsdpClient(context, ...)` in favor of `SsdpClientOptions(bindInterface = ...)`. Both Kotlin and Swift callers now get a clean zero-arg `SsdpClient()` alongside `SsdpClient(options)`.
+
+### Features
+
+#### Fix device updates, max-age expiry, description cache races, and network rebinding ([#19](https://github.com/happycodelucky/ssdp-kmp/pull/19))
+
+Updates DiscoveredDevice equality to compare metadata without timestamps, fixes post-refresh expiry and lossless change delivery in DeviceRegistry, prevents stale description fetches from overwriting newer cache entries, and rebinds multicast sockets before resetting on network switches.
+
+- **`DiscoveredDevice` & `DeviceRegistry`:** Changed `DiscoveredDevice.equals`/`hashCode` to compare announced identity and metadata fields (`usn`, `target`, `location`, `server`, `cacheControl`, `bootId`, `configId`, `otherHeaders`) while excluding lifecycle timestamps (`firstSeen`, `lastSeen`, `expiresAt`), so `SsdpClient.devices` emits on metadata changes and still conflates pure refreshes. Refreshed devices now properly expire at their updated `max-age` deadline (including refreshes that omit `CACHE-CONTROL`), and `changes` uses an unbounded overflow drain so large resets never drop deltas for active subscribers or stall ingest inside the lock.
+- **Network-change socket rebinding:** `SsdpClient` now stops and joins the old receive loop and re-opens its multicast socket pair before switching networks and resetting the registry (starting the new receive loop only after the reset), and re-probes active search sessions on the new LAN. `localSubnetKey()` filters out down, loopback, non-multicast, and point-to-point (VPN) interfaces consistently across Apple, Android, and JVM.
+- **`DescriptionService` race fixes:** Tracked in-flight fetches by monotonic token and `LOCATION`, checked the registry's current `LOCATION` so stale `DiscoveredDevice` snapshots cannot displace live in-flight fetches or cache entries, prevented new `LOCATION`s from coalescing onto old-`LOCATION` fetches, and ensured a failed `refresh = true` at a new `LOCATION` unconditionally drops stale old-`LOCATION` entries.
+- **Resource & testing parity:** Cancels internal coroutines and closes the owned `HttpClient` if initial socket construction fails; `FakeSsdpClient` now evicts cached descriptions on `emitRemoved`/`clearDevices`, isolates non-assertion listener errors into `listenerErrors`, and propagates `AssertionError`s.
+
+#### Harden platform UDP transports and emulator bridge daemon ([#20](https://github.com/happycodelucky/ssdp-kmp/pull/20))
+
+Hardens Apple POSIX socket teardown/recvfrom/send safety, fixes Android/JVM receive busy-spin and MulticastLock error mapping, and secures the JVM bridge daemon to loopback by default with a configurable bindHost.
+
+- **Apple POSIX transport (`AppleUdpSocket`):** Replaces direct `close(fd)` teardown with a self-pipe `poll()` wakeup and refcounted descriptor release so neither `recvfrom` nor `sendto` can hit a recycled POSIX descriptor; ignores valid 0-byte UDP datagrams, retries on `EINTR`, moves `send()` onto `Dispatchers.IO`, hoists `sockaddr_in` allocation out of the receive loop, and formats diagnostic `source` as `ip:port`.
+- **Android & JVM transports:** Moves `send()` onto `Dispatchers.IO`, sets `reuseAddress` before binding port 1900, adds backoff on persistent receive errors to prevent 100% CPU busy-spin, and on Android wraps `WifiManager.MulticastLock.acquire()` failures as `SsdpError.MulticastJoinFailed` without leaking the lock on bind errors.
+- **Emulator bridge (`BridgeDaemon`, `BridgeMulticastSocket`, `TcpConnection`):** Defaults `runSsdpBridgeDaemon` to `DEFAULT_BRIDGE_BIND_HOST` (`"127.0.0.1"`) and adds an optional `bindHost` parameter (plus CLI override) for Genymotion/remote setups; isolates per-client open/relay failures under `supervisorScope` while propagating `CancellationException`; resets `BridgeMulticastSocket` backoff after a valid frame or a sustained healthy connection; and passes `Dispatchers.IO` to ktor's TCP `SelectorManager` with leak-safe cleanup.
+
+### Fixes
+
+#### Update Gradle toolchain and runtime dependencies to latest safe stable versions ([#27](https://github.com/happycodelucky/ssdp-kmp/pull/27))
+
+Routine toolchain and dependency refresh (Kotlin 2.4.21, Gradle 9.9.4, AGP 9.5.3, SKIE 0.10.16, Dokka 2.3.1, Ktor 3.6.2, reachable 0.15.0); no public API changes.
+
+Updates build tooling and runtime dependencies to the latest safe stable releases:
+
+- **Toolchain:** Gradle wrapper + `mise.toml` `9.5.1` → `9.9.4`, Kotlin `2.4.0` → `2.4.21` (with `languageVersion`/`apiVersion` moved from `2.3` → `2.4` to match; Kotlin `2.5.0` remains held on `touchlab/SKIE#215`), AGP `9.2.1` → `9.5.3`, SKIE `0.10.13` → `0.10.16`, Dokka `2.2.0` → `2.3.1` (fixes CVE-2026-84939 and CVE-2026-110879), Vanniktech Maven Publish `0.36.0` → `0.37.0`, and `gh` `2.94.0` → `2.107.0`.
+- **Runtime dependencies:** Ktor `3.5.1` → `3.6.2`, `kotlinx-io` `0.9.0` → `0.9.3`, `kotlinx-serialization` `1.11.0` → `1.13.0`, `xmlutil` `1.0.0` → `1.0.2.1`, Kermit `2.1.0` → `2.2.1`, `reachable` `0.14.0` → `0.15.0` (lowers transitive Android `minCompileSdk` floor from 36 to 34; Kotlin API unchanged).
+- **Samples & test deps:** `slf4j-simple` `2.0.18` → `2.0.20` (matching Ktor `3.6.2`'s `slf4j-api`), `androidx-lifecycle-runtime-compose` `2.11.0` → `2.11.1`, `androidx-compose-bom` `2026.06.00` → `2026.09.00` (`2026.11.01+` held because Compose 1.13 requires API 37.1 `minCompileMinorSdk=1`), Kotest `6.2.1` → `6.2.7`.
+- **ABI dump:** adds `ssdp/api/android/ssdp.api` now generated by Kotlin 2.4.20+'s ABI validation (KT-85950); JVM and klib dumps are unchanged.
+
 ## 0.9.0 — 2026-10-08
 
 ### Features
