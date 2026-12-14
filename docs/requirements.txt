@@ -1,0 +1,10 @@
+# Pinned exactly so local `mkdocs build` and CI build the same site.
+# Bump these in lockstep; web-search latest stable before bumping.
+mkdocs==1.6.1
+# 9.8.0 fixes GHSA-wxw8-4jgj-q85j (privacy plugin); needs Python ≥3.11.
+mkdocs-material==9.8.2
+mkdocs-macros-plugin==1.5.0
+# 13.x needs Python ≥3.11.5 / Markdown ≥3.10.3; fixes quadratic-time parsing in
+# pymdownx.snippets.
+pymdown-extensions==13.1.2
+mkdocs-llmstxt==0.5.1

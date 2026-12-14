@@ -38,3 +38,8 @@ apps/macos/macOSApp.xcodeproj/
 
 # --- KMMBridge transient outputs ---
 spm/
+
+# --- Docs build outputs ---
+site/
+docs/api/*
+!docs/api/.gitkeep

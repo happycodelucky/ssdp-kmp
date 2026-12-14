@@ -39,3 +39,12 @@ updates:
     groups:
       github-actions:
         patterns: ["*"]
+
+  - package-ecosystem: pip
+    directory: /docs
+    schedule:
+      interval: weekly
+    labels: [dependencies, no-changeset]
+    groups:
+      docs:
+        patterns: ["*"]

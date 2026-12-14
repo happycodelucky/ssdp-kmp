@@ -53,8 +53,13 @@ on:
 # `contents: write` covers everything the SPM side needs: KMMBridge creating
 # the GitHub Release + uploading the XCFramework zip asset, and pushing the
 # version tag. All of it happens only on a real (non-dry-run) release.
+#
+# `pages: write` + `id-token: write` are for the `docs` job, which calls the
+# reusable Docs workflow to deploy the site after a stable release.
 permissions:
   contents: write
+  pages: write
+  id-token: write
 
 jobs:
   # Cheap Ubuntu gate: most pushes that touch gradle.properties aren't
@@ -429,3 +434,19 @@ jobs:
               echo "Maven Central indexing can take ~30 min to reach https://repo1.maven.org/maven2/."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # Deploy the docs site — only after a successful, real, STABLE release. The
+  # site's install snippets render this version; pushes to main build the site
+  # without deploying, and pre-releases leave the published site alone.
+  docs:
+    name: Deploy docs site
+    needs: [plan, release]
+    if: needs.plan.outputs.dry-run != 'true' && needs.plan.outputs.prerelease != 'true'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/docs.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+      deploy: true
