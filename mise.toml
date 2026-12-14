@@ -20,14 +20,13 @@
 [tools]
 java   = "temurin-21"                 # CLAUDE.md §3 — JDK 21 LTS, Apple Silicon aarch64.
 gradle = "9.9.4"                       # Matches gradle/wrapper/gradle-wrapper.properties.
+python = "3.14"                        # mkdocs toolchain (docs:* tasks) + changeset.py.
 gh     = "2.107.0"                     # scripts/release.sh uses `gh release create`.
 
 # Deliberately NOT pinned here:
 #   - kotlin: gradle/libs.versions.toml owns it (CLAUDE.md §3).
 #   - cocoapods: forbidden (CLAUDE.md §12).
 #   - node: not used in this repo.
-#   - python: scripts/changeset.py is stdlib-only Python 3.9+ — the system
-#     python3 (and every GitHub runner's) is enough.
 #   - xcodegen / swiftlint / swiftformat: sample apps are deferred (CLAUDE.md §4).
 
 # ---------------------------------------------------------------------------
@@ -211,6 +210,36 @@ description = "Profile a real build — per-task timings, configuration time, de
 # build feels slow. Deprecations and configuration-cache problems are listed
 # separately in build/reports/problems/problems-report.html on every build.
 run = "./gradlew assemble --profile"
+
+# --- docs ------------------------------------------------------------------
+# mkdocs site lives under /docs; Dokka HTML for the public API is mirrored into
+# docs/api/ by the root `copyDokkaToDocs` task.
+
+[tasks."docs:install"]
+description = "Install the pinned mkdocs toolchain into the active python."
+run = "pip install -r docs/requirements.txt"
+
+[tasks."docs:dokka"]
+description = "Generate Dokka HTML and mirror it into docs/api/."
+run = "./gradlew copyDokkaToDocs"
+
+[tasks."docs:check"]
+description = "Validate docs structure (nav coverage, recipes have code)."
+run = "python3 docs/check.py"
+
+[tasks."docs:serve"]
+description = "Local mkdocs preview at http://localhost:8000."
+depends = ["docs:dokka"]
+run = "mkdocs serve"
+
+[tasks."docs:build"]
+description = "Strict mkdocs build — what CI runs."
+depends = ["docs:dokka", "docs:check"]
+run = "mkdocs build --strict"
+
+[tasks."docs:build:only"]
+description = "Strict mkdocs build, assuming docs:dokka + docs:check already ran (CI uses this)."
+run = "mkdocs build --strict"
 
 # --- publish ---------------------------------------------------------------
 
