@@ -80,7 +80,7 @@ xmlutil = "1.0.2.1"
 # so :ssdp exposes it as `api` and `export`s it into SsdpKit (see
 # ssdp/build.gradle.kts). Same pin as the sibling wake-kmp; 1.1.0 is the latest
 # release (kotlinresult-kmp main, 2026-09-29).
-kotlinresult = "1.1.0"
+kotlinresult = "1.1.1"
 
 # --- Logging ----------------------------------------------------------------
 # Kermit — multiplatform logging (CLAUDE.md §5).
