@@ -67,3 +67,21 @@ dependencies: [
 ```
 
 The tagged `Package.swift` references the prebuilt `SsdpKit.xcframework` GitHub Release asset by URL and SHA-256 checksum — no Gradle installation or authentication required.
+
+## Platform requirements (entitlements, permissions, & emulators)
+
+Multicast discovery has strict OS-level prerequisites on mobile and desktop — configure these right after installing so your first scan doesn't fail silently:
+
+- **iOS:**
+  - **Multicast entitlement (physical devices):** Joining `239.255.255.250` requires Apple's `com.apple.developer.networking.multicast` entitlement ([request form](https://developer.apple.com/contact/request/networking-multicast)). Without it, `IP_ADD_MEMBERSHIP` fails with `SsdpError.MulticastJoinFailed`.
+  - **`Info.plist`:** Add `NSLocalNetworkUsageDescription`, plus `NSAppTransportSecurity` → `NSAllowsLocalNetworking = true` so plain-`http://` UPnP `description()` fetches aren't blocked by ATS.
+  - **iOS Simulator:** Shares the host macOS network stack and does not enforce the multicast entitlement — always verify entitlements and the Local Network prompt on a real device.
+  - Full details: [iOS platform guide](platforms/ios.md).
+- **macOS:**
+  - **App Sandbox:** Sandboxed apps need **both** `com.apple.security.network.client` and `com.apple.security.network.server` (the sandbox treats UDP `bind()` as a server op), plus `NSAllowsLocalNetworking = true`.
+  - Full details: [macOS platform guide](platforms/macos.md).
+- **Android:**
+  - **Permissions & `MulticastLock`:** The library manifest merges `INTERNET`, `ACCESS_WIFI_STATE`, and `CHANGE_WIFI_MULTICAST_STATE`, and `SsdpClient()` holds a `WifiManager.MulticastLock` via `AppContext` (or pass `SsdpClient(context)` if `androidx.startup` is disabled). Apps targeting Android 13+ should also declare `NEARBY_WIFI_DEVICES`.
+  - **Android emulators:** Emulators run behind user-mode NAT and **never receive inbound UDP multicast**, so a plain `SsdpClient()` hears nothing there. Start the host bridge daemon (`mise run app:bridge`) and construct `SsdpClient.bridgeAware()`, or test on a physical device.
+  - Full details: [Android platform guide](platforms/android.md).
+

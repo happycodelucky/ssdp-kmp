@@ -44,6 +44,10 @@ for await byUsn in client.devices {
 }
 ```
 
+## iOS Simulator vs. physical devices
+
+The iOS Simulator shares the host macOS network stack and does **not** enforce the `com.apple.developer.networking.multicast` entitlement or show the Local Network permission prompt. Discovery can succeed on the Simulator and still fail with `SsdpError.MulticastJoinFailed` on a real device if the entitlement is missing — always test on a physical iOS device before shipping.
+
 ## Requirements
 
 - **Minimum deployment target:** iOS 18.0 (`iosArm64`, `iosSimulatorArm64`)
