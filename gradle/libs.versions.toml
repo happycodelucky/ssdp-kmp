@@ -27,7 +27,7 @@
 # SKIE doesn't support it yet (touchlab/SKIE#215) — held until it does.
 kotlin = "2.4.21"
 agp = "9.5.3"                  # com.android.kotlin.multiplatform.library variant (CLAUDE.md §3).
-skie = "0.10.16"               # Adds Kotlin 2.4.20/2.4.21 support.
+skie = "0.10.17"               # Adds Kotlin 2.4.20/2.4.21 support.
 kmmbridge = "1.2.1"            # XCFramework → GitHub Release asset → SPM (CLAUDE.md §8).
 dokka = "2.3.1"                # Kotlin API doc generator; Dokka v2 task layout (fixes CVE-2026-84939, CVE-2026-110879).
 # vanniktech's gradle-maven-publish-plugin — publishes signed artifacts to the
@@ -110,7 +110,7 @@ appcontext = "0.1.0"
 # transitive dependency. Earlier releases have no JVM artifact and would fail
 # resolution on the jvm target. Verified on Maven Central:
 #   https://repo1.maven.org/maven2/com/happycodelucky/reachable/reachable-jvm/
-reachable = "0.15.0"
+reachable = "0.16.0"
 
 # --- Sample-app deps (apps/android only — iOS/macOS consume via SPM) ---------
 # Compose BOM 2026.09.00 (Compose 1.12.1) is the latest compatible with
