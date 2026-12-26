@@ -2,9 +2,9 @@
 # Bump these in lockstep; web-search latest stable before bumping.
 mkdocs==1.6.1
 # 9.8.0 fixes GHSA-wxw8-4jgj-q85j (privacy plugin); needs Python ≥3.11.
-mkdocs-material==9.8.2
+mkdocs-material==9.8.3
 mkdocs-macros-plugin==1.5.0
 # 13.x needs Python ≥3.11.5 / Markdown ≥3.10.3; fixes quadratic-time parsing in
 # pymdownx.snippets.
-pymdown-extensions==13.1.2
+pymdown-extensions==14.0.1
 mkdocs-llmstxt==0.5.1
